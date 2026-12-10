@@ -124,6 +124,7 @@ def main(argv=None) -> int:
     p.add_argument("--onnx-dir", type=Path, default=DEFAULT_ONNX_DIR)
     p.add_argument("--provider", default="auto", choices=("auto", "coreml", "cuda", "cpu"))
     p.add_argument("--port", type=int, default=7860)
+    p.add_argument("--share", action="store_true", help="also create a temporary public Gradio link (72 h)")
     args = p.parse_args(argv)
 
     if not (args.onnx_dir / "model_fp16.onnx").exists():
@@ -136,7 +137,7 @@ def main(argv=None) -> int:
     sampler = OnnxFloorPlanSampler(args.onnx_dir, args.provider)
     print(f"ready on {sampler.provider}")
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    build_demo(sampler).launch(server_name="127.0.0.1", server_port=args.port, allowed_paths=[str(OUTPUT_DIR)])
+    build_demo(sampler).launch(server_name="127.0.0.1", server_port=args.port, share=args.share, allowed_paths=[str(OUTPUT_DIR)])
     return 0
 
 
