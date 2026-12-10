@@ -4,6 +4,8 @@ A diffusion model that draws a residential floor plan from two numbers, the tota
 
 ![Application: request 80 m², 4 rooms](docs/app_screenshot.jpg)
 
+**Live demo:** https://9e82a54ec0fb24a5f4.gradio.live (temporary Gradio link created on 10 Dec 2026; it runs on the author's laptop, so it works only while the app is running and expires within a week. To run your own copy, see [How to Run](#how-to-run).)
+
 
 ## Problem
 
@@ -91,6 +93,7 @@ Application on the laptop:
 ```bash
 python -m src.models.export_onnx          # FP16 ONNX in outputs/baseline/onnx
 python app.py                             # Gradio at http://127.0.0.1:7860
+python app.py --share                     # also prints a temporary public link
 ```
 
 Step-by-step Colab runbooks are in `docs/colab_*.md`; the training notebook is `colab_train.ipynb`.
