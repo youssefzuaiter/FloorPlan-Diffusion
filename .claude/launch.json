@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "floorplan-app-untrained",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["app.py", "--onnx-dir", "outputs/untrained/onnx"],
+      "port": 7860
+    }
+  ]
+}
