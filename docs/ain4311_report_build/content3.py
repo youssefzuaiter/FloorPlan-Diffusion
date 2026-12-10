@@ -359,7 +359,9 @@ ABSTRACT = [
 KEYWORDS = "Key Words: diffusion models, floor-plan generation, conditional generation, classifier-free guidance, CubiCasa5K, design validation"
 
 ACKNOWLEDGEMENTS = [
-    "I wish to thank the course instructor for the guidance and feedback given throughout the project, and the authors of the CubiCasa5K data set for making their annotated floor plans publicly available.",
+    "I would like to thank my course instructor for the guidance and honest feedback given throughout this project. The questions raised in our discussions pushed me to test my results more carefully instead of accepting the first numbers that looked good, and that habit shaped much of this report.",
+    "Working alone on a project of this size was demanding, and I am grateful to my family and friends for their patience and encouragement during the many evenings spent waiting for training runs to finish.",
+    "I also thank the authors of the CubiCasa5K data set for making their annotated floor plans publicly available, and Google for the free Colab GPUs on which every model in this project was trained.",
 ]
 
 APPENDIX_A = [
