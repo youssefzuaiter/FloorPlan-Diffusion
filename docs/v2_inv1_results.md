@@ -52,3 +52,10 @@ Rectangles and L-shapes cover **78 %** of rooms; orthogonal shapes about **92 %*
 2. **Overlaps and gaps:** repair small ones (snap / clip), drop floors above a threshold (for example overlap > 2 m² or gap > 2 m²), and report how many floors are dropped.
 3. **Untyped rooms (26 %):** keep them as an "other" group, infer a type from size and position, or train type conditioning only on typed rooms.
 4. **Angled rooms (7 %):** approximate them with orthogonal polygons, or exclude such floors from the first versions.
+
+## Decisions (owner, 22 Dec 2026)
+
+1. **G1 replaced by a polygon-level gate.** Room count and area in v2 are measured on polygons; the failed pixel gate stays on record. The v1 reader is used only for comparisons with v1.
+2. **Overlaps and gaps:** repair small ones, drop floors with more than 2 m² of overlap or gap, and report the number dropped.
+3. **Untyped rooms** (`Undefined`, `UserDefined`, `Room`) form an "other" group.
+4. **Angled rooms** are approximated by right-angled (orthogonal) shapes.

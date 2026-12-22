@@ -1,0 +1,271 @@
+"""v2 sampling, room-program sampler, repair and polygon-level metrics.
+
+Pipeline for a request (area A, room count N):
+  1. room program (C7): the training floor with the same N and the closest log area gives the room-type groups
+     and area fractions; room target areas = fractions x A;
+  2. the denoiser generates the corners (DDIM, classifier-free guidance on the area conditions);
+  3. raw polygons are measured as generated; repair = snap edges to the axes, fix invalid polygons, clip overlaps;
+  4. area adjustment (C6): uniform scaling of the room geometry so the room areas sum to A;
+  5. polygon-level metrics, raw and repaired (C8, C10).
+
+Usage (checkpoint evaluation on validation floors, conditions taken from each real floor):
+  python -m src.v2.sample --ckpt runs/v2_pilot/step_020000.pt --floors 200 --out outputs/v2/eval_pilot
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import torch
+from diffusers import DDIMScheduler
+from shapely.geometry import MultiPolygon, Polygon
+from shapely.ops import unary_union
+
+from src.v2.data import GROUPS, MAX_CORNERS, MIN_ROOM_M2
+from src.v2.dataset import COORD_SCALE, encode, load_floors
+from src.v2.model import CornerDenoiser, ModelConfig
+
+
+# ----------------------------------------------------------------------------------------- room program
+class RoomProgramSampler:
+    """P(types, area fractions, corner counts | A, N) from real training floors (nearest log area, same N)."""
+
+    def __init__(self, train_floors: list[dict], seed: int = 0):
+        self.by_n: dict[int, list[dict]] = {}
+        for fl in train_floors:
+            self.by_n.setdefault(len(fl["rooms"]), []).append(fl)
+        self.rng = np.random.default_rng(seed)
+
+    def sample(self, area: float, n: int, k: int = 5) -> dict:
+        ns = sorted(self.by_n, key=lambda m: abs(m - n))
+        pool = self.by_n[ns[0]]
+        if ns[0] != n:
+            raise ValueError(f"no training floor with {n} rooms (closest {ns[0]})")
+        d = np.abs(np.log([f["area_m2"] for f in pool]) - math.log(area))
+        donor = pool[int(self.rng.choice(np.argsort(d)[:k]))]
+        total = donor["area_m2"]
+        rooms = [{"group": r["group"], "type": r["type"], "area_m2": r["area_m2"] * area / total,
+                  "corners": [[0.0, 0.0]] * len(r["corners"])} for r in donor["rooms"]]
+        return {"area_m2": area, "rooms": rooms, "donor": donor["plan"] + "/" + donor["floor"]}
+
+
+# ----------------------------------------------------------------------------------------- sampling
+def load_model(ckpt: Path, device: str) -> CornerDenoiser:
+    st = torch.load(ckpt, map_location=device, weights_only=False)
+    model = CornerDenoiser(ModelConfig(**st["config"])).to(device).eval()
+    model.load_state_dict(st["ema"])
+    return model
+
+
+@torch.no_grad()
+def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.0, seed: int = 0,
+             device: str = "cpu") -> list[list[np.ndarray]]:
+    """One layout per program: a list of (n_i, 2) corner arrays in metres."""
+    batch = [encode(p) for p in programs]
+    b = {k: torch.stack([x[k] for x in batch]).to(device) for k in batch[0]}
+    valid = b["valid"]
+    sched = DDIMScheduler(num_train_timesteps=1000, beta_schedule="squaredcos_cap_v2", prediction_type="epsilon",
+                          clip_sample=False, timestep_spacing="trailing")
+    sched.set_timesteps(steps)
+    g = torch.Generator(device="cpu").manual_seed(seed)
+    x = torch.randn(b["corners"].shape, generator=g).to(device) * valid[..., None]
+    B = x.shape[0]
+    for t in sched.timesteps:
+        tt = torch.full((B,), int(t), device=device, dtype=torch.long)
+        eps = model(x, tt, b, torch.zeros(B, dtype=torch.bool, device=device))
+        if guidance != 1.0:
+            eps_u = model(x, tt, b, torch.ones(B, dtype=torch.bool, device=device))
+            eps = eps_u + guidance * (eps - eps_u)
+        x = sched.step(eps, t, x).prev_sample * valid[..., None]
+    out = []
+    xs = x.cpu().numpy() * COORD_SCALE
+    for i, p in enumerate(programs):
+        rooms = []
+        for slot, r in enumerate(p["rooms"]):
+            n = len(r["corners"])
+            rooms.append(xs[i, slot * MAX_CORNERS: slot * MAX_CORNERS + n].astype(np.float64))
+        out.append(rooms)
+    return out
+
+
+# ----------------------------------------------------------------------------------------- repair and metrics
+# A layout is accepted only if the corrections were small: scaling within about +-20 % in area,
+# gaps <= 5 % of the floor, and repair moved <= 10 % of the raw room area.
+ACCEPT_SCALE = (0.9, 1.1)
+WALL_BRIDGE_M = 0.4  # spaces up to this width between rooms count as walls
+ACCEPT_GAP_SHARE = 0.05
+ACCEPT_REPAIR_SHARE = 0.10
+def _snap(pts: np.ndarray) -> np.ndarray:
+    """Make every edge axis-aligned: alternate shared x / shared y between neighbours (even corner count)."""
+    n = len(pts)
+    if n < 4 or n % 2:
+        return pts
+    best = None
+    for start in (0, 1):  # edge 0 horizontal or vertical
+        p = pts.copy()
+        for i in range(n):
+            j = (i + 1) % n
+            horiz = (i + start) % 2 == 0
+            if horiz:
+                y = (p[i, 1] + p[j, 1]) / 2 if i < n - 1 else p[i, 1]
+                p[i, 1] = p[j, 1] = y
+            else:
+                x = (p[i, 0] + p[j, 0]) / 2 if i < n - 1 else p[i, 0]
+                p[i, 0] = p[j, 0] = x
+        cost = np.abs(p - pts).sum()
+        if best is None or cost < best[0]:
+            best = (cost, p)
+    return best[1]
+
+
+def _poly(pts: np.ndarray) -> Polygon | None:
+    if len(pts) < 3:
+        return None
+    p = Polygon(pts)
+    return p
+
+
+def evaluate_layout(rooms: list[np.ndarray], target_area: float, n_target: int) -> dict:
+    """Raw and repaired polygon metrics for one generated layout (metres)."""
+    raw = [_poly(r) for r in rooms]
+    raw_valid = [p is not None and p.is_valid and p.area >= MIN_ROOM_M2 for p in raw]
+    raw_ok = [p for p, v in zip(raw, raw_valid) if v]
+    raw_union = unary_union(raw_ok) if raw_ok else Polygon()
+    raw_sum = sum(p.area for p in raw_ok)
+    m = {
+        "raw_valid_rooms": int(sum(raw_valid)),
+        "raw_all_valid": bool(all(raw_valid)),
+        "raw_area_m2": raw_sum,
+        "raw_overlap_m2": raw_sum - raw_union.area,
+    }
+    # repair: snap to axes, fix invalid polygons (largest part), clip overlaps (smaller room keeps the shared part)
+    fixed = []
+    for r in rooms:
+        p = _poly(_snap(r))
+        if p is None:
+            fixed.append(None)
+            continue
+        p = p.buffer(0)
+        if isinstance(p, MultiPolygon):
+            p = max(p.geoms, key=lambda g: g.area)
+        fixed.append(p if not p.is_empty else None)
+    order = sorted([i for i, p in enumerate(fixed) if p is not None], key=lambda i: fixed[i].area)
+    taken, clipped = None, {}
+    for i in order:
+        p = fixed[i] if taken is None else fixed[i].difference(taken)
+        if isinstance(p, MultiPolygon):
+            p = max(p.geoms, key=lambda g: g.area)
+        if p.is_empty:
+            continue
+        clipped[i] = p
+        taken = p if taken is None else unary_union([taken, p])
+    rep = [clipped.get(i) for i in range(len(rooms))]
+    rep_valid = [p is not None and p.is_valid and p.area >= MIN_ROOM_M2 for p in rep]
+    area_before = sum(p.area for p, v in zip(rep, rep_valid) if v)
+    s = math.sqrt(target_area / area_before) if area_before > 0 else 1.0
+    area_after = area_before * s * s
+    # gaps: holes inside the outer boundary of the repaired layout
+    gap = 0.0
+    if taken is not None and not taken.is_empty:
+        # rooms are separated by walls: close wall-sized spaces first, then look for holes and separate blocks
+        closed = taken.buffer(WALL_BRIDGE_M / 2, join_style="mitre").buffer(-WALL_BRIDGE_M / 2, join_style="mitre")
+        geoms = closed.geoms if isinstance(closed, MultiPolygon) else [closed]
+        gap = sum(Polygon(h).area for g in geoms for h in g.interiors) * s * s
+        m["rep_disconnected"] = len(geoms) > 1
+    changed = sum((fixed[i].symmetric_difference(raw[i]).area if raw[i] is not None and raw[i].is_valid
+                   and fixed[i] is not None else 0.0) for i in range(len(rooms)))
+    m.update({
+        "rep_valid_rooms": int(sum(rep_valid)),
+        "rooms_exact": int(sum(rep_valid)) == n_target,
+        "area_before_scaling_m2": area_before,
+        "scale": s,
+        "area_m2": area_after,
+        "area_err_pct": abs(area_after - target_area) / target_area * 100,
+        "area_err_before_scaling_pct": abs(area_before - target_area) / target_area * 100,
+        "gap_m2": gap,
+        "repair_change_m2": changed,
+        "polygons_m": [np.asarray(p.exterior.coords)[:-1].tolist() * 1 if p is not None else [] for p in rep],
+    })
+    m["polygons_m"] = [[[x * s, y * s] for x, y in poly] for poly in m["polygons_m"]]
+    # acceptance (pre-registered): repair and scaling may only make small corrections
+    m["accepted"] = bool(
+        m["rooms_exact"]
+        and ACCEPT_SCALE[0] <= s <= ACCEPT_SCALE[1]
+        and gap <= ACCEPT_GAP_SHARE * target_area
+        and changed <= ACCEPT_REPAIR_SHARE * max(raw_sum, 1e-9)
+    )
+    return m
+
+
+# Separate blocks are reported, not rejected: 9.0 % of real validation floors have them (22 Dec 2026).
+REAL_DISCONNECTED_PCT = 9.0
+
+
+# ----------------------------------------------------------------------------------------- evaluation run
+def summarize(rows: list[dict]) -> dict:
+    f = lambda k: [r[k] for r in rows]
+    pct = lambda xs: round(100 * float(np.mean(xs)), 2)
+    return {
+        "layouts": len(rows),
+        "accepted_pct": pct(f("accepted")),
+        "rooms_exact_pct": pct(f("rooms_exact")),
+        "raw_rooms_exact_pct": pct([r["raw_valid_rooms"] == r["n_target"] for r in rows]),
+        "raw_all_polygons_valid_pct": pct(f("raw_all_valid")),
+        "area_within_2pct_pct": pct([e <= 2 for e in f("area_err_pct")]),
+        "area_err_before_scaling_median_pct": round(float(np.median(f("area_err_before_scaling_pct"))), 2),
+        "scale_median": round(float(np.median(f("scale"))), 3),
+        "raw_overlap_share_median_pct": round(100 * float(np.median(
+            [r["raw_overlap_m2"] / max(r["raw_area_m2"], 1e-9) for r in rows])), 2),
+        "gap_share_median_pct": round(100 * float(np.median([r["gap_m2"] / r["target_area"] for r in rows])), 2),
+        "disconnected_pct": pct([r.get("rep_disconnected", True) for r in rows]),
+        "repair_change_share_median_pct": round(100 * float(np.median(
+            [r["repair_change_m2"] / max(r["raw_area_m2"], 1e-9) for r in rows])), 2),
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ckpt", type=Path, required=True)
+    ap.add_argument("--data", type=Path, default=Path("data/processed/v2/floors.jsonl"))
+    ap.add_argument("--split", default="val")
+    ap.add_argument("--floors", type=int, default=200)
+    ap.add_argument("--program", choices=["real", "sampled"], default="real",
+                    help="real: types/areas of each validation floor; sampled: room-program sampler from (A, N)")
+    ap.add_argument("--steps", type=int, default=100)
+    ap.add_argument("--guidance", type=float, default=1.0)
+    ap.add_argument("--batch", type=int, default=50)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out", type=Path, required=True)
+    args = ap.parse_args()
+    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    model = load_model(args.ckpt, device)
+    floors = load_floors(args.data, args.split)[: args.floors]
+    sampler = RoomProgramSampler(load_floors(args.data, "train"), seed=args.seed)
+    programs = [fl if args.program == "real" else sampler.sample(fl["area_m2"], len(fl["rooms"])) for fl in floors]
+    rows = []
+    for i in range(0, len(programs), args.batch):
+        chunk = programs[i:i + args.batch]
+        for fl, p, layout in zip(floors[i:i + args.batch], chunk,
+                                 generate(model, chunk, args.steps, args.guidance, args.seed + i, device)):
+            m = evaluate_layout(layout, fl["area_m2"], len(fl["rooms"]))
+            m.update({"plan": fl["plan"], "floor": fl["floor"], "target_area": fl["area_m2"],
+                      "n_target": len(fl["rooms"]), "groups": [GROUPS[r["group"]] for r in p["rooms"]]})
+            rows.append(m)
+        print(f"{len(rows)}/{len(programs)}", flush=True)
+    args.out.mkdir(parents=True, exist_ok=True)
+    with (args.out / "layouts.jsonl").open("w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    s = summarize(rows) | {"ckpt": str(args.ckpt), "program": args.program, "steps": args.steps,
+                           "guidance": args.guidance, "split": args.split}
+    (args.out / "summary.json").write_text(json.dumps(s, indent=2))
+    print(json.dumps(s, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
