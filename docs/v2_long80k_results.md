@@ -107,3 +107,13 @@ with no room of 8 m2.
 **Weak points, finished homes with 5+ rooms:** a living room, kitchen, dining room or hall reached only through a bedroom, bath, closet,
 storage or garage: v2 19 %, real room shapes with the same builder 4 %. A bedroom reached only through such a room: 14 % against 5 %.
 There are no windows yet. The validation floors have been used many times; the test split is untouched.
+
+# Stricter rule and the 95 % target (registered 23 Dec 2026, before measuring)
+A plan is **sensible** if it is finished AND every living room, kitchen, dining room, hall and bedroom is reached without crossing a bedroom,
+bath, closet, storage room or garage (an entrance into such a room counts as crossing it). The builder now picks the entrance that leaves
+the fewest awkward rooms. On the three seeds used while building this: 58.3 / 60.4 / 58.3 % on the first try, 87.3 % within three; real
+validation floors 81.0 %.
+
+**Target: at least 95 % of the 432 validation requests get a sensible plan within 8 automatic tries** (`src/v2/request.py`), new seeds 60000 and
+160000 (odd and even floors run separately). The curve up to 16 tries is reported but does not decide.
+First-try results are always reported next to it: "within 8 tries" is the success rate of the whole program, not the accuracy of one drawing.

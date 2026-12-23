@@ -35,6 +35,7 @@ MIN_ROOM_M2 = 0.25
 GRID = 0.001           # coordinates are kept on a 1 mm grid so shared walls coincide exactly
 AREA_TOL = 0.02
 PRIVATE = {"bedroom", "bath", "closet", "storage", "garage"}
+OPEN_ROUTE = {"living", "kitchen", "dining", "entry", "bedroom"}  # sensible: reached without crossing a private room
 OWN_ENTRANCE = {"garage", "storage", "utility"}
 ENTRANCE_ORDER = ("entry", "living", "kitchen", "dining", "utility", "other", "bedroom", "storage", "garage", "closet", "bath")
 OPEN_PAIRS_MIN_P = 0.65  # living, dining, kitchen and entry also get a second link when real homes usually have one
@@ -263,12 +264,8 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
 
     doors, entrances, reached, through_private = [], [], set(), []
 
-    def enter(comp: set[int]) -> bool:
-        cand = [i for i in comp if i in outside]
-        if not cand:
-            return False
-        root = min(cand, key=lambda i: (ENTRANCE_ORDER.index(name[i]), sum(nb[i].values()) / max(len(nb[i]), 1)))
-        entrances.append({"room": root, "box": _door_box(outside[root], ENTRANCE, half, face)})
+    def tree(root: int) -> tuple[dict, dict, list[int]]:
+        """Cheapest routes from the entrance; also the rooms whose route crosses a private room (or enters by one)."""
         best, prev, heap = {root: 0.0}, {}, [(0.0, root)]
         while heap:
             c, u = heapq.heappop(heap)
@@ -279,6 +276,25 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
                 if total < best.get(v, math.inf):
                     best[v], prev[v] = total, u
                     heapq.heappush(heap, (total, v))
+        crossing = []
+        for v in prev:
+            u, private = prev[v], name[root] in PRIVATE
+            while u != root:
+                private |= name[u] in PRIVATE
+                u = prev[u]
+            if private:
+                crossing.append(v)
+        return best, prev, crossing
+
+    def enter(comp: set[int]) -> bool:
+        cand = [i for i in comp if i in outside]
+        if not cand:
+            return False
+        routes = {i: tree(i) for i in cand}
+        root = min(cand, key=lambda i: (sum(name[v] in OPEN_ROUTE for v in routes[i][2]), ENTRANCE_ORDER.index(name[i]),
+                                        sum(nb[i].values()) / max(len(nb[i]), 1)))
+        best, prev, crossing = routes[root]
+        entrances.append({"room": root, "box": _door_box(outside[root], ENTRANCE, half, face)})
         links = {tuple(sorted(e)) for e in prev.items()}
         for i, j in walls:
             if i in comp and {name[i], name[j]} <= {"living", "dining", "kitchen", "entry"} \
@@ -287,13 +303,7 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
         for i, j in sorted(links):
             doors.append({"rooms": (i, j), "box": _door_box(walls[i, j], DOOR, half, half)})
         reached.update(best)
-        for v in prev:
-            u, private = prev[v], False
-            while u != root:
-                private |= name[u] in PRIVATE
-                u = prev[u]
-            if private:
-                through_private.append(v)
+        through_private.extend(crossing)
         return True
 
     if comps:
@@ -309,7 +319,7 @@ def build_plan(polys_m: list, groups: list[int], area: float) -> dict:
     """Room polygons (metres) -> finished plan. `ok` is the registered rule, without the `accepted` part."""
     polys = [_largest(Polygon(p).buffer(0)) if len(p) >= 3 else None for p in polys_m]
     if any(p is None for p in polys):
-        return {"ok": False, "why": "room missing"}
+        return {"ok": False, "why": "room missing", "sensible": False}
     cells = fit_area(snap_rooms(polys), area)
     rooms = _inside(cells)
     solid = unary_union([c for c in cells if c is not None])
@@ -323,6 +333,7 @@ def build_plan(polys_m: list, groups: list[int], area: float) -> dict:
     missing = [i for i in range(len(rooms)) if i not in d["reached"]]
     why = ("room lost" if lost else "area" if abs(inside - area) / area > AREA_TOL else
            "no entrance" if not d["entrances"] else "room not reachable" if missing else "")
-    return {"ok": not why, "why": why, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
+    awkward = [i for i in d["through_private"] if GROUPS[groups[i]] in OPEN_ROUTE]
+    return {"ok": not why, "why": why, "sensible": not why and not awkward, "awkward": awkward, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
             "entrances": d["entrances"], "through_private": d["through_private"], "unreached": missing,
             "area_m2": inside, "narrow": [i for i, r in enumerate(rooms) if r is not None and r.buffer(-0.45).is_empty]}

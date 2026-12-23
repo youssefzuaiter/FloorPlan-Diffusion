@@ -111,7 +111,7 @@ def main():
         targets = [Polygon(p).area if len(p) > 2 else 0 for p in r["polygons_m"]]
         shift = sum(abs((q.area if q is not None else 0) - t) for q, t in zip(plan.get("rooms", []), targets)) / r["target_area"]
         res.append({"k": k, "n": r["n_target"], "accepted": r["accepted"], "ok": plan["ok"], "why": plan["why"],
-                    "finished": bool(r["accepted"] and plan["ok"]), "room_area_shift": shift,
+                    "finished": bool(r["accepted"] and plan["ok"]), "sensible": bool(r["accepted"] and plan["sensible"]), "room_area_shift": shift,
                     "through_private": [GROUPS[groups[v]] for v in plan.get("through_private", [])],
                     "narrow": [GROUPS[groups[v]] for v in plan.get("narrow", [])], **s})
         if k in show:
@@ -127,7 +127,7 @@ def main():
 def report(res):
     p = lambda k, R=res: f"{100 * np.mean([x[k] for x in R]):.1f} %"
     acc = [x for x in res if x["accepted"]]
-    print(f"plans {len(res)}: accepted {p('accepted')}, FINISHED {p('finished')}")
+    print(f"plans {len(res)}: accepted {p('accepted')}, FINISHED {p('finished')}, FINISHED AND SENSIBLE {p('sensible')}")
     print(f"  of accepted ({len(acc)}): built ok {p('ok', acc)}, one connected space {p('one_space', acc)}, "
           f"v1 VALID {p('v1_valid', acc)}, v1 VALID with doors {p('v1_valid_doors', acc)}, "
           f"median room-area change {100 * np.median([x['room_area_shift'] for x in acc]):.1f} %")
