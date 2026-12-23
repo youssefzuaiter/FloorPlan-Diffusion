@@ -2,6 +2,101 @@
 
 A diffusion model that draws a residential floor plan from two numbers, the total floor area and the number of rooms, then reads the plan, checks it, and turns it into a 3D model on a laptop. Built for the course AIN 4311 at Bahçeşehir University (solo project, autumn 2026).
 
+There are two versions: **[version 2](#version-2-finished-floor-plans-that-pass-every-check)** (December 2026, `app_v2.py`) and **[version 1](#version-1-the-course-submission)** (the course submission, `app.py`).
+
+## Version 2: finished floor plans that pass every check
+
+Version 1 drew pixels, and its room count was almost never right. Version 2 is a new model that draws **the rooms themselves** as shapes with corners. A builder then adds walls, doors, windows and an entrance, and every plan is checked before it is shown. You choose the area and the number of rooms and press one button.
+
+![Version 2 app: 80 m², 8 rooms](docs/app_v2_screenshot.jpg)
+
+### Results on homes it had never seen
+
+Final test on **410 test homes**, run once, with the rules and the 95 % target written down before the test homes were opened. (The test split has 504 floors; the other 94 did not meet version 2's data rules, most often because the rooms in the original drawing leave large gaps or overlap.)
+
+| | First drawing | After automatic redraws (up to 8) |
+|---|---|---|
+| **All 410 requests** | 51.5 % [46.6–56.3] | **97.1 %** [95.0–98.3] |
+| Up to 18 rooms, the app's limit (404) | 52.2 % [47.4–57.1] | **98.0 %** [96.1–99.0] |
+
+*Share of requests that get a plan passing every check, with 95 % Wilson intervals.*
+
+**How to read the two numbers:** the app checks each drawing and redraws by itself if one fails, 2.1 drawings per request on average. 97.1 % is how often the whole app delivers a good plan. It is not the accuracy of one drawing, which is 51.5 %. Real test homes put through the same builder and checks pass 79.0 % of the time.
+
+**The model alone**, in one drawing before any repair: exact number of rooms 95.4 %, median area error 1.7 %.
+
+**Against version 1**, one drawing for each of the same 432 validation homes, measured with version 1's own reader:
+
+| | Median area error | Exact room count |
+|---|---|---|
+| Version 1 | 37.6 % | 3.2 % |
+| Version 2, model output only | 3.4 % | 38.2 % |
+| Version 2, repaired plan | 0.6 % | 98.4 % |
+
+The reader merges rooms that touch, so it undercounts the raw output; counted from the shapes, 92.8 % were exact. This comparison was made before the later sampling changes.
+
+![12 random plans from the final test](docs/v2_final_test_plans.png)
+
+*12 random plans delivered in the final test, entrance doors in red. "Try" is the drawing that passed.*
+
+### How it works
+
+1. **Room list.** The app takes the room types and relative sizes from a training home of similar size with the same number of rooms. Homes with 5 or more rooms always get a kitchen, a bathroom and a bedroom.
+2. **Model.** A diffusion transformer (8.7 M parameters) places the corners of every room. It was trained for 80,000 steps, about 2 hours on a Colab T4.
+3. **Repair.** Small overlaps and gaps are closed, and the plan is scaled to the requested area.
+4. **Builder (ordinary code, no neural network).** It adds walls of fixed thickness, doors, an entrance and windows, using measurements from real training homes.
+5. **Checks.** If one fails, the app goes back to step 1.
+
+A plan must pass all of these:
+
+- it has the requested number of rooms, and an inside area within 2 % of the request
+- the rooms fit together about as tightly as in real homes, and needed only small repairs
+- every room can be reached through doors (a separate garage, storage or utility block may have its own outside door)
+- no living room, kitchen, dining room, hall or bedroom is reached only through a private room such as a bathroom or another bedroom
+- every living room and bedroom has a window
+- a clear path 70 cm wide leads to every main room, bedroom and bathroom
+
+### Limits
+
+- **Large homes are hard:** 19 of 24 requests with 15–18 rooms succeeded, and 2 of 6 with 19 or more.
+- **"Good" means the plan passes the checks above.** No architect has judged the plans, and building regulations are not checked.
+- **Some rooms are only called "Room",** because the dataset does not say what they are.
+- **Similarity to training homes** (5 or more rooms): the typical plan is 50 % similar to its closest training home, about 1 in 100 is more than 80 % similar, and the closest is 87 %.
+- **The test homes are now used up:** version 2 should not be tuned or tested on them again.
+
+### Run version 2
+
+Do the installation and dataset download from [How to Run](#how-to-run) first, then:
+
+```bash
+python -m src.v2.data        # builds data/processed/v2/floors.jsonl
+```
+
+The trained weights (35 MB) are not in Git. Train them with `notebooks/colab_v2_long.ipynb`, or directly:
+
+```bash
+python -m src.v2.train --run outputs/v2/long80k --steps 80000 --batch 64 --ckpt_every 5000 --eval_every 1000
+```
+
+```bash
+python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt        # http://127.0.0.1:7861
+```
+
+To score a checkpoint on the validation homes:
+
+```bash
+PYTHONPATH=. python scripts/v2_retry_eval.py --ckpt outputs/v2/long80k/step_080000.pt --out outputs/v2/my_eval --seed 1 --tries 8
+PYTHONPATH=. python scripts/v2_retry_report.py outputs/v2/my_eval
+```
+
+Every measurement, target and correction is in [docs/v2_long80k_results.md](docs/v2_long80k_results.md); the plan behind version 2 is in [docs/v1_review_and_v2_plan.md](docs/v1_review_and_v2_plan.md).
+
+---
+
+# Version 1 (the course submission)
+
+Everything below describes version 1, which is unchanged.
+
 ![Application: request 80 m², 4 rooms](docs/app_screenshot.jpg)
 
 **Live demo:** https://9e82a54ec0fb24a5f4.gradio.live (temporary Gradio link created on 10 Dec 2026; it runs on the author's laptop, so it works only while the app is running and expires within a week. To run your own copy, see [How to Run](#how-to-run).)
@@ -61,7 +156,7 @@ A fine-tune added a second conditioning route (constraints added to the time emb
 
 **Verdict: not adopted.** The final 10,000-step weights have **not** been evaluated.
 
-> The **test split (504 floors) has not been used**. All quality numbers above are validation estimates.
+> Version 1 has **not been scored on the test split (504 floors)**. All quality numbers above are validation estimates. (Version 2 used 410 of these floors for its final test.)
 
 ## How to Run
 
@@ -70,7 +165,7 @@ Requires Python 3.12. Versions are pinned in `requirements.txt`.
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python -m src.data.download_cubicasa      # downloads CubiCasa5K from Zenodo, checks MD5
-python -m pytest tests/                   # 101 tests
+python -m pytest tests/                   # 136 tests (101 for version 1, 35 for version 2)
 ```
 
 Training (Colab T4 recommended; `--resume` continues from the newest checkpoint):
@@ -101,15 +196,18 @@ Step-by-step Colab runbooks are in `docs/colab_*.md`; the training notebook is `
 ## Project Structure
 
 ```
-app.py                  Gradio application
+app.py                  Gradio application, version 1
+app_v2.py               Gradio application, version 2
 colab_train.ipynb       Colab training notebook
 requirements.txt        pinned dependencies
 project_plan.md         decisions and measured results of each phase
 src/data/               download, SVG parser, dataset, constraint normalization
 src/models/             U-Net, constraint embeddings, training, sampling, ONNX export/inference
 src/utils/              room/door reader (topology), validator, 3D mesh generator
+src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model
+notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  101 pytest tests
+tests/                  136 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 
