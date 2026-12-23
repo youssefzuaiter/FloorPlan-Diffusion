@@ -1,0 +1,212 @@
+# v2, 80,000-step run: results (23 Dec 2026)
+
+Code `e9de381`, Colab T4, 1 h 46 min of training. Rule and limit were registered before the run (`docs/v2_pilot_results.md`).
+Validation split only; the test split has not been used for v2. Checks: `scripts/v2_long80k_checks/` (run with `PYTHONPATH=.`).
+
+## Decision: PASSED. 68.5 % accepted on the first try [95 % CI 64.0, 72.7], limit 60 %
+
+All 432 validation floors, one attempt, request = area and room count only (sampled room lists) unless noted.
+
+| Step | Accepted | Old rule | Fits like real | Overlap, median | Plans with a detached room |
+|---|---|---|---|---|---|
+| Pilot, 20,000 | 25.7 % | 45.8 % | 53.7 % | about 5 % | 19.7 % |
+| 20,000 | 20.8 % | 44.2 % | 47.0 % | 5.2 % | 20.6 % |
+| 40,000 | 48.1 % | 73.2 % | 62.7 % | 2.4 % | 12.7 % |
+| 60,000 | 65.3 % | 83.1 % | 76.4 % | 1.5 % | 10.2 % |
+| **80,000** | **68.5 %** | 81.9 % | 79.6 % | 1.3 % | 8.6 % |
+| 80,000, real room lists | 70.1 % | 88.2 % | 78.5 % | 1.4 % | 10.2 % |
+| Real floors | 92.1 % | 100 % | 92.1 % | 0 % | 6.3 % |
+
+- Better than the pilot on the same floors: 196 floors gained, 11 lost (McNemar p < 0.001).
+- 60,000 vs 80,000 steps: 51 gained, 37 lost, p = 0.17. No clear difference, so the gains have levelled off.
+- By size (pilot -> now): 1-3 rooms 73 -> 81 %, 4-5 rooms 51 -> 86 %, 6-8 rooms 24 -> 71 %, 9-11 rooms 11 -> 60 %, 12+ rooms 0 -> 48 %.
+- The 136 rejected plans fail: fit 88 (58 only that), overlap 59 (40 only that), gaps 12, room count 8, scale 3, straightening 1.
+
+## Retries: 99.3 % of requests fulfilled within 8 tries
+A new plan is drawn until one passes the rule: 68.5 / 87.5 / 93.5 / 96.3 % within 1 / 2 / 3 / 4 tries, 99.3 % within 8 (plan target
+>= 90 %), 1.6 plans per request on average. The 3 unfulfilled requests all have 19 rooms.
+
+## Copying: not found overall, a few near-copies
+Validation loss was lowest at step 47,000 (0.1303) and rose to 0.1351 while training loss kept falling (0.110), so copying was checked.
+Nearest training floor, 8 symmetries, share of area with the same room type in the same place (IoU):
+
+| | Median | 5+ rooms: >= 0.9 | 5+ rooms: >= 0.8 |
+|---|---|---|---|
+| Real validation floors | 0.551 | 15 of 386 | 44 of 386 |
+| v2, 20,000 | 0.460 | 1 | 10 |
+| v2, 80,000 | 0.495 | 5 | 18 |
+
+v2 is less similar to the training floors than real unseen floors are (the plan allows real median + 0.05). Similarity does grow slowly
+with training, and 5 plans with 5+ rooms are near-copies. More steps on this data are not advised.
+
+## Against v1, same 432 floors, measured with v1's own raster reader
+
+| One draw | Median area error | Area within 10 % | Rooms exact | Rooms within 1 |
+|---|---|---|---|---|
+| v1 | 37.6 % | 17.1 % | 3.2 % | 9.7 % |
+| v2, raw model output | 3.4 % | 94.9 % | 38.2 % | 60.9 % |
+| v2, final plan | 0.6 % | 100 % | 98.4 % | 100 % |
+
+v2's final area and room count are largely enforced: the count is an input and the plan is scaled to the area. The raw row shows what the
+model does alone; v1's reader merges rooms that touch or overlap, which lowers its room count (counted on polygons: 92.8 % exact).
+
+## Limits
+- No walls, doors or entrance yet, so v1's VALID verdict (33.5 % for v1), access between rooms and the building-code rules cannot be measured.
+- "Accepted" checks geometry only, not whether the layout is sensible to live in.
+- Room lists are borrowed from similar training homes, so some requests get odd ones (for example no kitchen).
+- Raw room count (92.8 %) and first-try repaired room count (98.1 %) miss the plan's 99 % target.
+- The 432 floors exclude 61 of v1's 493 validation floors that the v2 data rules dropped.
+
+# Sampling changes (23 Dec 2026), and the target for walls and doors
+
+**Now the default in `src/v2/sample.py`, no retraining:** fresh noise at every drawing step (eta = 1), and room lists for 5+ rooms borrowed
+only from training floors that have a kitchen, a bath and a bedroom. Same acceptance rule, all 432 validation floors, first try:
+
+| | Seed 9000 | Seed 13000 | Mean |
+|---|---|---|---|
+| Before | 66.9 % | 68.1 % | 67.5 % [64.1, 70.8] |
+| After | 81.5 % | 84.3 % | 82.9 % [80.3, 85.4] |
+
+The two changes were picked from four tried on seed 5000 (baseline 71.8, eta 1 77.3, full room lists 73.6, guidance 2 63.4 %) and then
+confirmed on the new seeds above. The final code scored 84.3 % on a further seed (21000).
+**Copying after the change (5+ rooms):** highest similarity 0.796 (before 0.976), none >= 0.8 (before 18, of which 15 were plans of mostly
+untyped rooms); median 0.480 (before 0.476).
+
+## Registered before measuring finished plans with walls and doors
+A plan is **finished** if it is `accepted` (unchanged rule) AND, after walls, doors and an entrance are added: every requested room still
+exists, the interior area (walls excluded) is within 2 % of the request, and every room can be reached from the entrance through doors.
+A separate block of only garage, storage or utility rooms may have its own outside door instead.
+**Target: at least 75 % finished on the first try**, all 432 validation floors, sampled programs, seed 21000. Reported, not decisive: the
+same builder on real validation floors, v1's validator, and rooms reached only through a bedroom, bath or closet (45 % of real training
+homes have such a room, so this cannot be a rule).
+
+# Finished plans: walls, doors and an entrance (23 Dec 2026)
+`src/v2/build.py` (no neural network, no training). Neighbouring edges move onto one shared line, walls get a fixed thickness (0.12 m
+inside, 0.25 m outside) and only the rooms are scaled to the requested area. Doors (0.80 m) follow which rooms real training homes connect
+(`src/v2/door_stats.json`, 4,391 floors) and form a tree from the entrance. Scored with `scripts/v2_finish_eval.py`.
+
+**Registered target (>= 75 % finished, first try, seed 21000): met, 78.5 % [74.4, 82.1].**
+
+| All 432 validation floors, first try | Accepted (shape) | Finished |
+|---|---|---|
+| Seed 21000 (registered) | 84.3 % | **78.5 %** |
+| Seed 33000 | 81.7 % | 76.9 % |
+| Seed 45000 | 80.1 % | 76.9 % |
+| Mean of the three | 82.0 % | **77.4 % [74.9, 79.8]** |
+| Real validation floors, same builder | 92.1 % | 86.6 % |
+
+Within 2 tries 93.1 %, within 3 tries 96.5 %. By rooms (v2 / real): 1-3: 95 / 100 %, 4-5: 87 / 91, 6-8: 82 / 86, 9-11: 75 / 85, 12+: 49 / 80.
+
+**Correction made after the first measurement.** The first version scored 78.2 / 76.9 / 76.9 %. A failing test then exposed two bugs: doors
+placed on a part of a room that vanishes inside the walls (3 plans passed although not connected) and a slanted wall (1 plan). Both are fixed;
+the table is the fixed builder. All 10,303 doors now touch both their rooms and cut into none.
+**Independent check:** v1's validator (pixels) finds the same room count on every finished plan of seed 21000 and calls 323 of 338 VALID in the
+first version. The other 15: 13 have a separate garage, storage or utility block, which the registered rule allows; 2 are homes under 25 m2
+with no room of 8 m2.
+
+**Weak points, finished homes with 5+ rooms:** a living room, kitchen, dining room or hall reached only through a bedroom, bath, closet,
+storage or garage: v2 19 %, real room shapes with the same builder 4 %. A bedroom reached only through such a room: 14 % against 5 %.
+There are no windows yet. The validation floors have been used many times; the test split is untouched.
+
+# Stricter rule and the 95 % target (registered 23 Dec 2026, before measuring)
+A plan is **sensible** if it is finished AND every living room, kitchen, dining room, hall and bedroom is reached without crossing a bedroom,
+bath, closet, storage room or garage (an entrance into such a room counts as crossing it). The builder now picks the entrance that leaves
+the fewest awkward rooms. On the three seeds used while building this: 58.3 / 60.4 / 58.3 % on the first try, 87.3 % within three; real
+validation floors 81.0 %.
+
+**Target: at least 95 % of the 432 validation requests get a sensible plan within 8 automatic tries** (`src/v2/request.py`), new seeds 60000 and
+160000 (odd and even floors run separately). The curve up to 16 tries is reported but does not decide.
+First-try results are always reported next to it: "within 8 tries" is the success rate of the whole program, not the accuracy of one drawing.
+
+## Result: target met, 97.5 % [95.5, 98.6] within 8 tries
+
+| Within k tries | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 12 | 16 |
+|---|---|---|---|---|---|---|---|---|---|
+| Sensible plan delivered | 59.7 % | 80.6 | 90.3 | 93.3 | 95.6 | 97.2 | **97.5** | 99.1 | 99.5 |
+
+| Rooms (requests) | 1-3 (26) | 4-5 (79) | 6-8 (177) | 9-11 (85) | 12-14 (35) | 15-18 (23) | 19+ (7) |
+|---|---|---|---|---|---|---|---|
+| First try | 92 % | 76 | 63 | 47 | 40 | 35 | 0 |
+| Within 8 | 100 % | 100 | 100 | 98.8 | 91.4 | 91.3 | 28.6 |
+
+1.86 tries per request on average (cap 8); single requests of 6-12 rooms took 0.9-6.6 s on the Mac (12 timed). Interior area within 0.03 %.
+**Independent checks on the 421 delivered plans:** one connected space 100 %; v1's pixel reader finds the requested room count on 100 %; v1
+VALID with doors 96.0 %, the other 17 all have a separate garage, storage or utility block; all 3,005 doors touch both rooms; every home with
+5+ rooms has a kitchen, bath and bedroom. **Copying (5+ rooms):** median similarity to the nearest training home 0.499, highest 0.813; real
+validation homes: 44 of 386 at 0.8 or more.
+**How to quote it:** "97.5 % of requests get a plan that passes all rules within 8 automatic tries; 59.7 % on the first". It is not a
+97.5 % accurate model, and the rules do not measure taste, daylight (no windows) or building regulations.
+
+# Windows, and the final rule (registered 23 Dec 2026, before measuring)
+Windows are placed by the builder on outside walls: living rooms, bedrooms, kitchens, dining rooms and untyped rooms from 7 m2, about 0.15 m
+of window per m2 of floor, 0.6-2.2 m wide, clear of the entrance and with 0.6 m of free ground outside. The numbers come from 600 real
+training floors (4,109 windows): 98 % of living rooms and bedrooms have one, 76 % of kitchens, 25 % of baths.
+
+A plan is **complete** if it is sensible AND every living room and bedroom has a window. On the three seeds used while building: 57.6 / 60.0 /
+57.4 % on the first try (without the window rule 58.3 / 60.4 / 58.3 %); real validation floors 80.3 %.
+
+**Target: at least 95 % of the 432 validation requests get a complete plan within 8 tries**, new seeds 70000 and 170000.
+
+## Result of the final rule: target met, 97.5 % [95.5, 98.6] within 8 tries
+
+| Within k tries | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Complete plan delivered (432 requests) | **61.8 %** | 81.5 | 88.9 | 92.8 | 94.7 | 96.1 | 97.5 | **97.5** |
+
+Up to 18 rooms, the app's limit (425 requests): 62.8 % on the first try, 98.8 % [97.3, 99.5] within 8. By rooms within 8: 1-8 rooms 100 %,
+9-11 98.8 %, 12-14 97.1 %, 15-18 87.0 % (20 of 23), 19+ 1 of 7. Average 1.87 tries.
+All 421 delivered plans pass the independent check (one connected space, and v1's reader finds the requested room count).
+**Known weak point:** 1.7 % of delivered plans have a hall narrower than 70 cm. There is no rule for that yet.
+
+# App (`app_v2.py`)
+`python app_v2.py`, then http://127.0.0.1:7861. Area (25-190 m2) and rooms (1-18) in; drawing with room names, areas, doors and windows, 3D
+model, checks (including the walking path) and downloads (.png, .glb) out. The same seed gives the same plan. When no plan passes in 8 tries the page says so instead of
+showing a weaker one. Requests that are rare in the data get a note. v1's `app.py` is unchanged.
+
+# Walking path (registered 23 Dec 2026, before measuring)
+Correction: "1.7 % of plans have a hall narrower than 70 cm" above only counted halls that are narrow everywhere. Counting pinch points,
+8.8 / 11.6 / 10.5 % of complete plans on the three building seeds have no clear 70 cm path to some main room or bath; real homes 1.7 %.
+**New rule, part of "complete":** a clear path of 0.70 m leads from an entrance to every living room, kitchen, dining room, hall, bedroom and
+bath, and each of these rooms is itself at least 0.70 m wide somewhere (`tight_rooms` in `src/v2/build.py`).
+**Check on validation:** at least 95 % of the 432 requests get a complete plan within 8 tries, new seeds 80000 and 180000.
+Result: met, but narrowly: **95.1 % [92.7, 96.8] within 8 tries, 45.1 % on the first** (up to 18 rooms: 96.2 / 45.9 %).
+
+**Builder change afterwards:** doors used to go 5 cm from a corner; now the place with 70 cm of free floor on both sides comes first. On the
+three building seeds complete plans rise from 51.4 / 52.5 / 50.5 % to 53.9 / 56.0 / 55.1 % on the first try (real homes 77.5 to 78.5 %); no
+other rule changed. Confirmed on new validation seeds 90000 and 190000 before the test split is opened.
+Confirmed: **97.0 % [94.9, 98.2] within 8 tries, 56.7 % [52.0, 61.3] on the first** (up to 18 rooms: 97.9 / 57.2 %).
+
+# Final test (registered 23 Dec 2026, before the test split was opened)
+Frozen: weights `step_080000.pt`, sampler, builder and every rule, at the commit that adds this section. The 410 test floors have not been
+used for training, for any choice, or for any measurement of v2 before. They give the requests (area and number of rooms).
+- **Decisive:** share of all 410 requests that get a complete plan within 8 tries, seeds 110000 and 210000. **Target: at least 95 %.**
+- Reported next to it: first try; up to 18 rooms (the app's limit); by number of rooms; one plain drawing per floor (seed 110000) for the raw
+  room count and area before any repair; the real test floors through the same builder and rules.
+- Run once. Whatever comes out is the result, and the rules do not change afterwards.
+
+## Final test result: target met, 97.1 % [95.0, 98.3] within 8 tries
+
+| Within k tries (410 test requests) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Complete plan delivered | **51.5 %** | 74.6 | 84.9 | 89.8 | 93.7 | 95.9 | 96.8 | **97.1** |
+
+| | First try | Within 8 tries |
+|---|---|---|
+| All 410 requests | 51.5 % [46.6, 56.3] | **97.1 % [95.0, 98.3]** |
+| Up to 18 rooms, the app's limit (404) | 52.2 % [47.4, 57.1] | **98.0 % [96.1, 99.0]** |
+| 1-3 rooms (12) | 83.3 % | 100 % |
+| 4-5 rooms (72) | 69.4 % | 100 % |
+| 6-8 rooms (157) | 58.0 % | 99.4 % |
+| 9-11 rooms (103) | 42.7 % | 99.0 % |
+| 12-14 rooms (36) | 38.9 % | 97.2 % |
+| 15-18 rooms (24) | 8.3 % | 79.2 % |
+| 19+ rooms (6) | 0 % | 33.3 % |
+
+Validation with the same frozen code: 97.0 % and 56.7 %. 2.13 tries per request on average. Real test floors through the same builder and
+rules: 79.0 %.
+**One plain drawing, before any repair (410):** exact room count 95.4 %, median area error 1.7 %. After repair 98.8 % and within 0.1 %;
+accepted shapes 78.8 % (real test floors 94.9 %).
+**Delivered plans (398):** all pass the independent check; largest area error 0.03 %; v1 VALID with doors 91.2 %. Copying (5+ rooms): median
+similarity to the nearest training home 0.502, 99th percentile 0.802, highest 0.870.
+**Limits:** "complete" means the plan passes these written rules. No architect has judged the plans, and the rules do not cover building
+regulations. The builder draws walls, doors and windows; the neural network draws the room shapes.
