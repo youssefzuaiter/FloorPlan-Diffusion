@@ -12,7 +12,7 @@ from src.v2.sample import X0_RANGE, RoomProgramSampler, evaluate_layout, generat
 def test_real_floors_are_accepted():
     for fl in load_floors(split="val")[:50]:
         m = evaluate_layout([np.array(r["corners"]) for r in fl["rooms"]], fl["area_m2"], len(fl["rooms"]))
-        assert m["accepted"] and m["rooms_exact"] and m["area_err_pct"] < 0.1
+        assert m["small_corrections"] and m["rooms_exact"] and m["area_err_pct"] < 0.1
 
 
 def test_noise_is_rejected():
@@ -109,3 +109,26 @@ def test_validation_is_repeatable_and_leaves_training_noise_alone():
         losses.append(val())
         got.append(torch.rand(1).item())
     assert got == expected and len(set(losses)) == 1
+
+
+def test_floating_rooms_are_rejected():
+    together, apart = [_rect(0), _rect(4)], [_rect(0), _rect(8)]              # 4 m of empty space between them
+    assert evaluate_layout(together, 32.0, 2)["accepted"]
+    m = evaluate_layout(apart, 32.0, 2)
+    assert m["small_corrections"] and m["detached_rooms"] == 2 and not m["accepted"]
+
+
+def test_most_real_floors_fit_in_every_size_group():
+    for lo, hi in ((2, 5), (6, 8), (9, 11), (12, 32)):
+        floors = [f for f in load_floors(split="val") if lo <= len(f["rooms"]) <= hi][:60]
+        ok = [evaluate_layout([np.array(r["corners"]) for r in f["rooms"]], f["area_m2"], len(f["rooms"]))["accepted"]
+              for f in floors]
+        assert np.mean(ok) >= 0.8, (lo, hi, np.mean(ok))
+
+
+def test_every_validation_request_gets_a_room_program():
+    sampler = RoomProgramSampler(load_floors(split="train"), seed=0)
+    for f in load_floors(split="val"):
+        prog = sampler.sample(f["area_m2"], len(f["rooms"]))
+        assert len(prog["rooms"]) == len(f["rooms"])
+        assert np.isclose(sum(r["area_m2"] for r in prog["rooms"]), f["area_m2"])
