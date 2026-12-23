@@ -79,3 +79,31 @@ A separate block of only garage, storage or utility rooms may have its own outsi
 **Target: at least 75 % finished on the first try**, all 432 validation floors, sampled programs, seed 21000. Reported, not decisive: the
 same builder on real validation floors, v1's validator, and rooms reached only through a bedroom, bath or closet (45 % of real training
 homes have such a room, so this cannot be a rule).
+
+# Finished plans: walls, doors and an entrance (23 Dec 2026)
+`src/v2/build.py` (no neural network, no training). Neighbouring edges move onto one shared line, walls get a fixed thickness (0.12 m
+inside, 0.25 m outside) and only the rooms are scaled to the requested area. Doors (0.80 m) follow which rooms real training homes connect
+(`src/v2/door_stats.json`, 4,391 floors) and form a tree from the entrance. Scored with `scripts/v2_finish_eval.py`.
+
+**Registered target (>= 75 % finished, first try, seed 21000): met, 78.5 % [74.4, 82.1].**
+
+| All 432 validation floors, first try | Accepted (shape) | Finished |
+|---|---|---|
+| Seed 21000 (registered) | 84.3 % | **78.5 %** |
+| Seed 33000 | 81.7 % | 76.9 % |
+| Seed 45000 | 80.1 % | 76.9 % |
+| Mean of the three | 82.0 % | **77.4 % [74.9, 79.8]** |
+| Real validation floors, same builder | 92.1 % | 86.6 % |
+
+Within 2 tries 93.1 %, within 3 tries 96.5 %. By rooms (v2 / real): 1-3: 95 / 100 %, 4-5: 87 / 91, 6-8: 82 / 86, 9-11: 75 / 85, 12+: 49 / 80.
+
+**Correction made after the first measurement.** The first version scored 78.2 / 76.9 / 76.9 %. A failing test then exposed two bugs: doors
+placed on a part of a room that vanishes inside the walls (3 plans passed although not connected) and a slanted wall (1 plan). Both are fixed;
+the table is the fixed builder. All 10,303 doors now touch both their rooms and cut into none.
+**Independent check:** v1's validator (pixels) finds the same room count on every finished plan of seed 21000 and calls 323 of 338 VALID in the
+first version. The other 15: 13 have a separate garage, storage or utility block, which the registered rule allows; 2 are homes under 25 m2
+with no room of 8 m2.
+
+**Weak points, finished homes with 5+ rooms:** a living room, kitchen, dining room or hall reached only through a bedroom, bath, closet,
+storage or garage: v2 19 %, real room shapes with the same builder 4 %. A bedroom reached only through such a room: 14 % against 5 %.
+There are no windows yet. The validation floors have been used many times; the test split is untouched.
