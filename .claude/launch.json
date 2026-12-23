@@ -4,8 +4,20 @@
     {
       "name": "floorplan-app-untrained",
       "runtimeExecutable": ".venv/bin/python",
-      "runtimeArgs": ["app.py", "--onnx-dir", "outputs/untrained/onnx"],
+      "runtimeArgs": [
+        "app.py",
+        "--onnx-dir",
+        "outputs/untrained/onnx"
+      ],
       "port": 7860
+    },
+    {
+      "name": "floorplan-app-v2",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": [
+        "app_v2.py"
+      ],
+      "port": 7861
     }
   ]
 }
