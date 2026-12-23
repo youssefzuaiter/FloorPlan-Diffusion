@@ -10,7 +10,28 @@ Version 1 drew pixels, and its room count was almost never right. Version 2 is a
 
 ![Version 2 app: 80 m², 8 rooms](docs/app_v2_screenshot.jpg)
 
-### Results on homes it had never seen
+### Homes built around a hall (latest version)
+
+The plans in the final test below passed every check, but looking at them showed layouts nobody would want: in 48.8 % of the homes with 5 or more rooms, a bedroom could only be reached through a living room, kitchen or similar (real homes: 11.9 %). Now the front door leads into a hall, and the living room, every bedroom and a bathroom open from it. The trained model is the same; the room lists, the naming, the builder and the checks changed.
+
+![The same three requests before and after](docs/v2_hall_before_after.png)
+
+| Validation requests | First drawing | Within 8 | Within 32 (the app's limit) |
+|---|---|---|---|
+| **Up to 18 rooms (425)** | 33.2 % [28.9–37.8] | 88.9 % [85.6–91.6] | **99.1 %** [97.6–99.6] |
+
+- **This is not a final test result.** The version was developed on these validation homes; the test homes were already used for the version below.
+- It was the second attempt at a 95 % target. The first reached 90.8 % within 16 drawings, because its minimum room sizes did not suit very small homes.
+- An independent check found one delivered plan with a sealed-off corner. A new rule now rejects this; counting it and two similar plans as failures gives 98.4 %.
+- The stricter checks need more redraws, but 8 plans are drawn at once, so a request takes about 2 seconds on a laptop (6 at most in 21 timed requests).
+
+![12 random plans of the latest version](docs/v2_hall_plans.png)
+
+*12 random validation requests. "Try" is the drawing that passed.*
+
+### Final test on homes it had never seen (version before the hall change)
+
+The numbers in this section belong to commit `f63adeb`.
 
 Final test on **410 test homes**, run once, with the rules and the 95 % target written down before the test homes were opened. (The test split has 504 floors; the other 94 did not meet version 2's data rules, most often because the rooms in the original drawing leave large gaps or overlap.)
 
@@ -41,10 +62,10 @@ The reader merges rooms that touch, so it undercounts the raw output; counted fr
 
 ### How it works
 
-1. **Room list.** The app takes the room types and relative sizes from a training home of similar size with the same number of rooms. Homes with 5 or more rooms always get a kitchen, a bathroom and a bedroom.
+1. **Room list.** The app takes the room types and relative sizes from a training home of similar size with the same number of rooms. For 5 or more rooms, only training homes built around a hall are used, and every room gets a name.
 2. **Model.** A diffusion transformer (8.7 M parameters) places the corners of every room. It was trained for 80,000 steps, about 2 hours on a Colab T4.
 3. **Repair.** Small overlaps and gaps are closed, and the plan is scaled to the requested area.
-4. **Builder (ordinary code, no neural network).** It adds walls of fixed thickness, doors, an entrance and windows, using measurements from real training homes.
+4. **Builder (ordinary code, no neural network).** It adds walls of fixed thickness, doors, an entrance and windows, using measurements from real training homes. It may swap the names of rooms and extend the hall so that the rooms open from it.
 5. **Checks.** If one fails, the app goes back to step 1.
 
 A plan must pass all of these:
@@ -53,15 +74,16 @@ A plan must pass all of these:
 - the rooms fit together about as tightly as in real homes, and needed only small repairs
 - every room can be reached through doors (a separate garage, storage or utility block may have its own outside door)
 - no living room, kitchen, dining room, hall or bedroom is reached only through a private room such as a bathroom or another bedroom
+- with 5 or more rooms, the front door leads into a hall, and the living room, every bedroom and a bathroom open from a hall; in smaller homes, bedrooms and a bathroom open from the living room or a hall
+- no room is unusually small, no room is pinched into two parts, and the building is in one piece
 - every living room and bedroom has a window
 - a clear path 70 cm wide leads to every main room, bedroom and bathroom
 
 ### Limits
 
-- **Large homes are hard:** 19 of 24 requests with 15–18 rooms succeeded, and 2 of 6 with 19 or more.
+- **Large homes are hard:** in the final test, 19 of 24 requests with 15–18 rooms succeeded, and 2 of 6 with 19 or more. With the hall version it is 21 of 23 validation requests with 15–18 rooms, but they need the most redraws.
 - **"Good" means the plan passes the checks above.** No architect has judged the plans, and building regulations are not checked.
-- **Some rooms are only called "Room",** because the dataset does not say what they are.
-- **Similarity to training homes** (5 or more rooms): the typical plan is 50 % similar to its closest training home, about 1 in 100 is more than 80 % similar, and the closest is 87 %.
+- **Similarity to training homes** (5 or more rooms): the typical plan is 50 % similar to its closest training home, and the closest is 81 % (87 % in the final test).
 - **The test homes are now used up:** version 2 should not be tuned or tested on them again.
 
 ### Run version 2
@@ -85,8 +107,8 @@ python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt        # http://127.0.
 To score a checkpoint on the validation homes:
 
 ```bash
-PYTHONPATH=. python scripts/v2_retry_eval.py --ckpt outputs/v2/long80k/step_080000.pt --out outputs/v2/my_eval --seed 1 --tries 8
-PYTHONPATH=. python scripts/v2_retry_report.py outputs/v2/my_eval
+PYTHONPATH=. python scripts/v2_retry_eval.py --ckpt outputs/v2/long80k/step_080000.pt --out outputs/v2/my_eval --seed 1 --tries 32
+PYTHONPATH=. python scripts/v2_retry_report.py outputs/v2/my_eval 32
 ```
 
 Every measurement, target and correction is in [docs/v2_long80k_results.md](docs/v2_long80k_results.md); the plan behind version 2 is in [docs/v1_review_and_v2_plan.md](docs/v1_review_and_v2_plan.md).

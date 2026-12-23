@@ -339,6 +339,7 @@ def tight_rooms(rooms: list[Polygon], doors: list[dict], entrances: list[dict], 
 
 
 # ------------------------------------------------------------------------------------------------ hallway
+NECK = 0.5  # a narrower passage inside a room splits it in two
 HALL_WIDTH = 1.10  # clear width of a hallway that the builder adds
 GIVES = {"living", "kitchen", "dining", "bedroom", "storage", "entry", "utility"}  # rooms that can give up a strip for it
 
@@ -415,6 +416,12 @@ def _trimmed(piece: Polygon, along: int, giver: Polygon, hall: Polygon, targets,
     return out
 
 
+def pinched(room: Polygon) -> bool:
+    """Is the room really two parts, joined by a neck narrower than NECK?"""
+    parts = room.buffer(-NECK / 2, join_style="mitre")
+    return sum(p.area > 0.1 for p in getattr(parts, "geoms", [parts])) > 1
+
+
 # ------------------------------------------------------------------------------------------------ whole plan
 def build_plan(polys_m: list, groups: list[int], area: float, rename: bool = True) -> dict:
     """Room polygons (metres) -> finished plan. `complete` = every rule passed, without the `accepted` part.
@@ -427,7 +434,7 @@ def build_plan(polys_m: list, groups: list[int], area: float, rename: bool = Tru
     cells = fit_area(snap_rooms(polys), area)
     plan = _finish(cells, groups, area, rename)
     names = lambda: [GROUPS[g] for g in plan["groups"]]
-    trouble = lambda p: (bool(p["why"]), len(p["off_hall"]) + len(p["awkward"]) + len(p["dark"]) + len(p["tight"]) + len(p["odd"]))
+    trouble = lambda p: (bool(p["why"]), len(p["off_hall"]) + len(p["awkward"]) + len(p["dark"]) + len(p["tight"]) + len(p["odd"]) + len(p["split"]))
     while rename and not plan["why"] and plan["off_hall"] and len(cells) >= HALL_ROOMS and "entry" in names():
         tries = [_finish(fit_area(c, area), plan["groups"], area, rename=True) for c in
                  hall_extensions(plan["cells"], names(), plan["off_hall"], names()[plan["entrances"][0]["room"]] != "entry")]
@@ -457,6 +464,7 @@ def _finish(cells: list[Polygon | None], groups: list[int], area: float, rename:
     inside = sum(r.area for r in rooms if r is not None)
     lost = [i for i, r in enumerate(rooms) if r is None or r.area < MIN_ROOM_M2]
     missing = [i for i in range(len(rooms)) if i not in d["reached"]]
+    split = [i for i, r in enumerate(rooms) if r is not None and pinched(r)]
     why = ("room lost" if lost else "area" if abs(inside - area) / area > AREA_TOL else
            "no entrance" if not d["entrances"] else "room not reachable" if missing else "")
     awkward = [i for i in d["through_private"] if GROUPS[groups[i]] in OPEN_ROUTE]
@@ -465,7 +473,7 @@ def _finish(cells: list[Polygon | None], groups: list[int], area: float, rename:
     tight = [] if why else [i for i in tight_rooms(rooms, d["doors"], d["entrances"], WALK) if GROUPS[groups[i]] in NEEDS_PATH]
     return {"ok": not why, "why": why, "tight": tight, "sensible": not why and not awkward, "awkward": awkward, "windows": d["windows"],
             "dark": dark, "complete": not why and not awkward and not dark and not tight and not d["off_hall"]
-            and not odd and outer.geom_type == "Polygon", "odd": odd, "one_piece": outer.geom_type == "Polygon",
+            and not odd and not split and outer.geom_type == "Polygon", "odd": odd, "split": split, "one_piece": outer.geom_type == "Polygon",
             "groups": groups, "take": take, "cells": cells, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
             "entrances": d["entrances"], "through_private": d["through_private"], "off_hall": d["off_hall"], "unreached": missing,
             "area_m2": inside, "narrow": [i for i, r in enumerate(rooms) if r is not None and r.buffer(-0.45).is_empty]}

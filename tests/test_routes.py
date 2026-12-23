@@ -3,7 +3,9 @@
 import numpy as np
 import pytest
 
-from src.v2.build import HALL_WIDTH, build_plan
+from shapely.geometry import Polygon
+
+from src.v2.build import HALL_WIDTH, build_plan, pinched
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import room_names
@@ -104,6 +106,12 @@ def test_a_hall_is_extended_to_a_bedroom_it_does_not_reach():
     for i, group in enumerate(plan["groups"]):
         if GROUPS[group] == "bedroom":
             assert any(set(d["rooms"]) == {i, plan["groups"].index(g("entry")[0])} for d in plan["doors"])
+
+
+def test_a_room_with_a_sealed_off_corner_is_found():
+    # found by version 1's reader in the validation run of 23 Dec 2026: 0.7 m2 of hall behind a gap of a few millimetres
+    assert pinched(Polygon([(0, 0), (3, 0), (3, 2.99), (3.9, 2.99), (3.9, 3.8), (2.99, 3.8), (2.99, 3), (0, 3)]))
+    assert not pinched(Polygon([(0, 0), (3, 0), (3, 2), (4, 2), (4, 4), (2, 4), (2, 3), (0, 3)]))  # an ordinary L-shape
 
 
 def test_every_room_list_has_a_hall_and_no_unnamed_room():

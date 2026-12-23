@@ -267,3 +267,26 @@ because of the shapes the model draws (about 4 in 10), which only more drawings 
 Checked during development on the hard requests only (seeds 15000 and 16000, before the bathroom rule for small homes): 68 of 73 small homes and 46 of 58 large homes within 16 tries.
 **Target: at least 95 % of the 425 validation requests with up to 18 rooms within 32 tries**, new seeds 130000 and 230000. This is the second attempt
 at the same target, on the same 425 requests, after changing the rules because of the first attempt; read the result with that in mind.
+
+**Result (23 Dec 2026, seeds 130000 and 230000): target met.** 421 of 425 requests with up to 18 rooms got a plan within 32 tries: **99.1 %**
+[97.6, 99.6]. First try 33.2 % [28.9, 37.8], within 8 tries 88.9 % [85.6, 91.6]. All 432 requests: 33.1 % first try, 98.6 % within 32.
+
+| Rooms | First try | Within 8 | Within 32 |
+|---|---|---|---|
+| 1-3 | 22 of 26 | 26 of 26 | 26 of 26 |
+| 4-5 | 32 of 79 | 74 of 79 | 79 of 79 |
+| 6-8 | 61 of 177 | 169 of 177 | 177 of 177 |
+| 9-11 | 19 of 85 | 68 of 85 | 83 of 85 |
+| 12-14 | 5 of 35 | 27 of 35 | 35 of 35 |
+| 15-18 | 2 of 23 | 14 of 23 | 21 of 23 |
+| 19+ (not offered in the app) | 2 of 7 | 3 of 7 | 5 of 7 |
+
+- Counted from the drawn doors, 0 of the 426 delivered plans have a bedroom without a door to a hall (5 or more rooms) or a bathroom that only opens
+  from a closet, storage or utility room, and none has a room called only "Room".
+- **One defect found by the independent check:** version 1's reader counted 10 rooms instead of 9 in one plan. A 0.7 m² corner of the hall was joined
+  to the rest only by a gap of a few millimetres. A rule was added (`pinched` in `src/v2/build.py`): no room may be split by a neck narrower than 0.5 m.
+  Two more delivered halls break it. Counting all three as failures gives **418 of 425, 98.4 %**. The program now redraws such plans; this was not measured again.
+- Copying (5 or more rooms, 380 plans): overlap with the closest training home, same rooms in the same place: median 0.500, highest 0.807. Real validation
+  homes: median 0.539.
+- Time on the M-series laptop, 8 plans at a time: median 2.0 s, longest 6.1 s in 21 requests from 45 to 170 m².
+- This version has no test-split result. It was developed on the validation requests, so expect somewhat lower numbers on new homes.
