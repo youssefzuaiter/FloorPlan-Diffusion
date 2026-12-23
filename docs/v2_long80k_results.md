@@ -238,3 +238,32 @@ percentile of training homes); the building is in one piece.
 Built on two sets of single drawings (seeds 7000 and 8000): about a third pass on the first try.
 **Target: at least 95 % of the 425 validation requests with up to 18 rooms (the app's limit) get such a plan within 16 tries**, new seeds 120000 and
 220000. Reported next to it: first try, within 8, all 432 requests, and by number of rooms.
+
+**Result (23 Dec 2026, seeds 120000 and 220000): target missed.** 386 of 425 requests with up to 18 rooms got a plan within 16 tries: **90.8 %**
+[87.7, 93.2]. First try 33.6 % [29.3, 38.3], within 8 tries 82.1 % [78.2, 85.5]. All 432 requests: 33.3 % first try, 90.0 % within 16.
+
+| Rooms | First try | Within 16 |
+|---|---|---|
+| 1-3 | 20 of 26 | 26 of 26 |
+| 4-5 | 28 of 79 | 62 of 79 |
+| 6-8 | 67 of 177 | 170 of 177 |
+| 9-11 | 23 of 85 | 77 of 85 |
+| 12-14 | 4 of 35 | 32 of 35 |
+| 15-18 | 1 of 23 | 19 of 23 |
+
+The delivered plans do what was asked: counted from the drawn doors, 0 of 389 have a bedroom without a door to a hall (5 or more rooms) or a
+bathroom that only opens from a closet, storage or utility room, and none has a room called only "Room".
+
+**Why it was missed.** With at least 6.5 m² per room, 93 to 100 % of the requests succeeded; below that, only 44 of 73 did. The minimum room sizes were wrong
+for small homes: only about 23 % of the real training homes with less than 6.5 m² per room would pass them. Large homes (12 to 18 rooms) fail mostly
+because of the shapes the model draws (about 4 in 10), which only more drawings can fix.
+
+## Second version of the hallway layouts (registered 23 Dec 2026, before measuring)
+- Minimum room sizes below 8 m² per room follow real homes of that kind (5th percentile of the 691 training homes below 6.5 m² per room).
+- Homes below 6.5 m² per room may have no separate bedroom; their living room is then called "Studio room". Hall homes to borrow from: 1,075.
+- New rule for homes with fewer than 5 rooms: bedrooms and a bathroom open from the living room or a hall, not only from the kitchen.
+- Up to 32 tries instead of 16. The app draws 8 plans at a time, which takes about 1.5 s, so this costs little waiting time.
+
+Checked during development on the hard requests only (seeds 15000 and 16000, before the bathroom rule for small homes): 68 of 73 small homes and 46 of 58 large homes within 16 tries.
+**Target: at least 95 % of the 425 validation requests with up to 18 rooms within 32 tries**, new seeds 130000 and 230000. This is the second attempt
+at the same target, on the same 425 requests, after changing the rules because of the first attempt; read the result with that in mind.

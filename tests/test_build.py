@@ -122,6 +122,9 @@ def test_a_request_is_redrawn_until_a_plan_passes_and_failure_is_reported(monkey
     assert (a["tries"], b["tries"]) == (2, 1) and len(a["plan"]["rooms"]) == 3
     monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [apart])
     bad = R.fulfil(None, [(36.0, 3)], Lists(), max_tries=3)[0]
+    # three at a time: the second one passes, and it counts as the second try
+    monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [apart, good, good][:len(programs)])
+    assert R.fulfil(None, [(36.0, 3)], Lists(), max_tries=6, ahead=3)[0]["tries"] == 2
     assert bad["tries"] is None and bad["plan"] is None
 
 
