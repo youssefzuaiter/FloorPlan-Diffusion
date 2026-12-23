@@ -91,3 +91,13 @@ def test_walls_stay_straight_when_neighbouring_edges_move_differently():
     for c in snap_rooms([Polygon(a), Polygon(rect(4.35, 2, 3, 2))]):
         xy = np.array(c.exterior.coords)
         assert np.all(np.min(np.abs(np.diff(xy, axis=0)), axis=1) < 1e-9)
+
+
+def test_a_kitchen_behind_the_bathroom_is_not_sensible_unless_another_entrance_fixes_it():
+    # hall - bath - kitchen in a row: from the hall, the kitchen is only reached through the bath
+    row = [rect(0, 0, 3, 3), rect(3, 0, 3, 3), rect(6, 0, 3, 3)]
+    plan = build_plan(row, g("entry", "bath", "kitchen"), 27.0)
+    assert plan["ok"] and not plan["sensible"]
+    # same rooms, but hall and kitchen touch: sensible
+    plan = build_plan([row[0], row[2], row[1]], g("entry", "bath", "kitchen"), 27.0)
+    assert plan["ok"] and plan["sensible"]
