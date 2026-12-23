@@ -24,6 +24,7 @@ import torch
 from diffusers import DDIMScheduler
 from shapely.geometry import MultiPolygon, Polygon
 from shapely.ops import unary_union
+from shapely.validation import make_valid
 
 from src.v2.data import GROUPS, MAX_CORNERS, MIN_ROOM_M2
 from src.v2.dataset import COORD_SCALE, encode, load_floors
@@ -93,12 +94,16 @@ def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.
 
 
 # ----------------------------------------------------------------------------------------- repair and metrics
-# A layout is accepted only if the corrections were small: scaling within about +-20 % in area,
-# gaps <= 5 % of the floor, and repair moved <= 10 % of the raw room area.
+# A layout is accepted only if the corrections were small: scaling within about +-20 % in area, gaps <= 5 % and
+# overlaps between rooms <= 5 % of the target area, and straightening/fixing moved <= 10 % of the target area.
 ACCEPT_SCALE = (0.9, 1.1)
 WALL_BRIDGE_M = 0.4  # spaces up to this width between rooms count as walls
 ACCEPT_GAP_SHARE = 0.05
+ACCEPT_OVERLAP_SHARE = 0.05
+G3_MIN_IOU, G3_MAX_INVALID_PCT = 0.9, 5.0  # gate G3 of docs/v1_review_and_v2_plan.md, C11
 ACCEPT_REPAIR_SHARE = 0.10
+
+
 def _snap(pts: np.ndarray) -> np.ndarray:
     """Make every edge axis-aligned: alternate shared x / shared y between neighbours (even corner count)."""
     n = len(pts)
@@ -125,8 +130,17 @@ def _snap(pts: np.ndarray) -> np.ndarray:
 def _poly(pts: np.ndarray) -> Polygon | None:
     if len(pts) < 3:
         return None
-    p = Polygon(pts)
-    return p
+    return Polygon(pts)
+
+
+def reproduction_iou(rooms: list[np.ndarray], real: list[np.ndarray]) -> float:
+    """Raw output vs the real floor, room by room: summed intersection / summed union (metres, no repair)."""
+    inter = union = 0.0
+    for g, r in zip(rooms, real, strict=True):
+        a, b = make_valid(Polygon(g)), Polygon(r)
+        inter += a.intersection(b).area
+        union += a.union(b).area
+    return inter / union
 
 
 def evaluate_layout(rooms: list[np.ndarray], target_area: float, n_target: int) -> dict:
@@ -136,6 +150,7 @@ def evaluate_layout(rooms: list[np.ndarray], target_area: float, n_target: int) 
     raw_ok = [p for p, v in zip(raw, raw_valid) if v]
     raw_union = unary_union(raw_ok) if raw_ok else Polygon()
     raw_sum = sum(p.area for p in raw_ok)
+    raw_shape = [make_valid(p) if p is not None else Polygon() for p in raw]  # self-crossing rooms still have a region
     m = {
         "raw_valid_rooms": int(sum(raw_valid)),
         "raw_all_valid": bool(all(raw_valid)),
@@ -153,6 +168,9 @@ def evaluate_layout(rooms: list[np.ndarray], target_area: float, n_target: int) 
         if isinstance(p, MultiPolygon):
             p = max(p.geoms, key=lambda g: g.area)
         fixed.append(p if not p.is_empty else None)
+    # overlap that clipping will remove, over all rooms (also the ones that were invalid before the fix)
+    present = [p for p in fixed if p is not None]
+    overlap = sum(p.area for p in present) - unary_union(present).area if present else 0.0
     order = sorted([i for i, p in enumerate(fixed) if p is not None], key=lambda i: fixed[i].area)
     taken, clipped = None, {}
     for i in order:
@@ -176,8 +194,7 @@ def evaluate_layout(rooms: list[np.ndarray], target_area: float, n_target: int) 
         geoms = closed.geoms if isinstance(closed, MultiPolygon) else [closed]
         gap = sum(Polygon(h).area for g in geoms for h in g.interiors) * s * s
         m["rep_disconnected"] = len(geoms) > 1
-    changed = sum((fixed[i].symmetric_difference(raw[i]).area if raw[i] is not None and raw[i].is_valid
-                   and fixed[i] is not None else 0.0) for i in range(len(rooms)))
+    changed = sum((f if f is not None else Polygon()).symmetric_difference(r).area for f, r in zip(fixed, raw_shape))
     m.update({
         "rep_valid_rooms": int(sum(rep_valid)),
         "rooms_exact": int(sum(rep_valid)) == n_target,
@@ -187,16 +204,18 @@ def evaluate_layout(rooms: list[np.ndarray], target_area: float, n_target: int) 
         "area_err_pct": abs(area_after - target_area) / target_area * 100,
         "area_err_before_scaling_pct": abs(area_before - target_area) / target_area * 100,
         "gap_m2": gap,
+        "overlap_m2": overlap,
         "repair_change_m2": changed,
         "polygons_m": [np.asarray(p.exterior.coords)[:-1].tolist() * 1 if p is not None else [] for p in rep],
     })
     m["polygons_m"] = [[[x * s, y * s] for x, y in poly] for poly in m["polygons_m"]]
-    # acceptance (pre-registered): repair and scaling may only make small corrections
+    # acceptance: repair and scaling may only make small corrections
     m["accepted"] = bool(
         m["rooms_exact"]
         and ACCEPT_SCALE[0] <= s <= ACCEPT_SCALE[1]
         and gap <= ACCEPT_GAP_SHARE * target_area
-        and changed <= ACCEPT_REPAIR_SHARE * max(raw_sum, 1e-9)
+        and overlap <= ACCEPT_OVERLAP_SHARE * target_area
+        and changed <= ACCEPT_REPAIR_SHARE * target_area
     )
     return m
 
@@ -215,15 +234,16 @@ def summarize(rows: list[dict]) -> dict:
         "rooms_exact_pct": pct(f("rooms_exact")),
         "raw_rooms_exact_pct": pct([r["raw_valid_rooms"] == r["n_target"] for r in rows]),
         "raw_all_polygons_valid_pct": pct(f("raw_all_valid")),
+        "raw_invalid_polygons_pct": round(100 * (1 - sum(f("raw_valid_rooms")) / sum(f("n_target"))), 2),
         "area_within_2pct_pct": pct([e <= 2 for e in f("area_err_pct")]),
         "area_err_before_scaling_median_pct": round(float(np.median(f("area_err_before_scaling_pct"))), 2),
         "scale_median": round(float(np.median(f("scale"))), 3),
-        "raw_overlap_share_median_pct": round(100 * float(np.median(
-            [r["raw_overlap_m2"] / max(r["raw_area_m2"], 1e-9) for r in rows])), 2),
+        "overlap_share_median_pct": round(100 * float(np.median([r["overlap_m2"] / r["target_area"] for r in rows])), 2),
+        "overlap_over_5pct_pct": pct([r["overlap_m2"] > ACCEPT_OVERLAP_SHARE * r["target_area"] for r in rows]),
         "gap_share_median_pct": round(100 * float(np.median([r["gap_m2"] / r["target_area"] for r in rows])), 2),
         "disconnected_pct": pct([r.get("rep_disconnected", True) for r in rows]),
         "repair_change_share_median_pct": round(100 * float(np.median(
-            [r["repair_change_m2"] / max(r["raw_area_m2"], 1e-9) for r in rows])), 2),
+            [r["repair_change_m2"] / r["target_area"] for r in rows])), 2),
     }
 
 
@@ -254,13 +274,20 @@ def main() -> int:
             m = evaluate_layout(layout, fl["area_m2"], len(fl["rooms"]))
             m.update({"plan": fl["plan"], "floor": fl["floor"], "target_area": fl["area_m2"],
                       "n_target": len(fl["rooms"]), "groups": [GROUPS[r["group"]] for r in p["rooms"]]})
+            if args.program == "real":
+                m["reproduction_iou"] = reproduction_iou(layout, [np.array(r["corners"]) for r in fl["rooms"]])
             rows.append(m)
         print(f"{len(rows)}/{len(programs)}", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / "layouts.jsonl").open("w") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
-    s = summarize(rows) | {"ckpt": str(args.ckpt), "program": args.program, "steps": args.steps,
+    s = summarize(rows)
+    if args.program == "real":
+        s["reproduction_iou_mean"] = round(float(np.mean([r["reproduction_iou"] for r in rows])), 4)
+        # gate G3 (plan C11), meaningful only for floors the model was trained to memorize (--split train)
+        s["g3_pass"] = bool(s["reproduction_iou_mean"] >= G3_MIN_IOU and s["raw_invalid_polygons_pct"] < G3_MAX_INVALID_PCT)
+    s |= {"ckpt": str(args.ckpt), "program": args.program, "steps": args.steps,
                            "guidance": args.guidance, "split": args.split}
     (args.out / "summary.json").write_text(json.dumps(s, indent=2))
     print(json.dumps(s, indent=2))
