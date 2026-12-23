@@ -149,4 +149,14 @@ def test_a_hall_or_a_pinch_point_that_is_too_narrow_to_walk_is_not_complete():
     # an L-shaped hall that is wide at both ends but has a 60 cm neck in the middle
     neck = np.array([[4, 0], [6, 0], [6, 2], [4.6, 2], [4.6, 3], [6, 3], [6, 5], [4, 5]], float)
     plan = build_plan([rect(0, 0, 4, 2), neck, rect(6, 3, 4, 2)], g("living", "entry", "bedroom"), 21.0)
-    assert plan["ok"] and 2 in plan["tight"] and not plan["complete"]
+    assert plan["ok"] and plan["tight"] and not plan["complete"]  # whichever side the entrance is on, the other is cut off
+
+
+def test_a_door_moves_along_the_wall_to_where_there_is_free_floor():
+    # the bath's lower end is only 50 cm deep; a door there would open into the pinched part
+    bath = np.array([[4, 0], [4.6, 0], [4.6, 1.2], [6.5, 1.2], [6.5, 4], [4, 4]], float)
+    plan = build_plan([rect(0, 0, 4, 4), bath, rect(4.6, -2, 3, 3.2)], g("living", "bath", "storage"), 30.0)
+    door = next(d["box"] for d in plan["doors"] if d["rooms"] == (0, 1))
+    x1 = door.bounds[2]
+    front = Polygon([(x1, door.bounds[1]), (x1 + 0.7, door.bounds[1]), (x1 + 0.7, door.bounds[3]), (x1, door.bounds[3])])
+    assert front.difference(plan["rooms"][1]).area < 0.01

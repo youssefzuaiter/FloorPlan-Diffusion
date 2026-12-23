@@ -222,13 +222,28 @@ def _free_spans(segs, free_on) -> list[dict]:
     return out
 
 
-def _opening(segs, width: float, free_on) -> dict | None:
-    """A door of `width` near the end of the longest usable stretch, or None."""
+def _opening(segs, width: float, free_on, stand) -> dict | None:
+    """The best place for a door of `width`, or None.
+
+    stand lists (offset, room): there should be WALK metres of free floor in front of the door, starting at that distance
+    from the wall's centre line. Places with free floor on more sides come first, then the longest stretch of wall, then
+    the place nearest a corner (so the open door rests against a wall)."""
     best = None
     for s in _free_spans(segs, free_on):
-        if s["span"] >= width + 2 * DOOR_MARGIN - 1e-6 and (best is None or s["span"] > best["span"] + 1e-9):
-            best = s | {"at": s["start"] + s["d"] * DOOR_MARGIN}
-    return best
+        slack = s["span"] - width - 2 * DOOR_MARGIN
+        if slack < -1e-6:
+            continue
+        for order, shift in enumerate((0.0, slack, slack / 2) if slack > 0.01 else (0.0,)):
+            o = s | {"at": s["start"] + s["d"] * (DOOR_MARGIN + shift)}
+            free = 0
+            for offset, room in stand:
+                far = offset + math.copysign(WALK, offset)
+                spot = Polygon([o["at"] + o["d"] * t + o["n"] * m for t, m in ((0, offset), (width, offset), (width, far), (0, far))])
+                free += spot.difference(room).area < 0.01
+            key = (-free, -round(s["span"], 6), order)
+            if best is None or key < best[0]:
+                best = (key, o)
+    return best[1] if best else None
 
 
 def _door_box(o: dict, width: float, before: float, after: float) -> Polygon:
@@ -247,7 +262,8 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
         for j in ids[x + 1:]:
             if cells[i].distance(cells[j]) < GRID:
                 segs = _segments(cells[i].boundary.intersection(cells[j].boundary))
-                o = _opening(segs, DOOR, [(half + step, rooms[i], True), (-half - step, rooms[j], True)])
+                o = _opening(segs, DOOR, [(half + step, rooms[i], True), (-half - step, rooms[j], True)],
+                             [(half, rooms[i]), (-half, rooms[j])])
                 if o:
                     walls[i, j] = o
     outline = unary_union([cells[i] for i in ids])
@@ -257,7 +273,7 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
     for i in ids:
         facade[i] = (_segments(cells[i].boundary.intersection(edge)),
                      [(-half - step, rooms[i], True)] + [(face + t, outer, False) for t in (step, CLEAR / 2, CLEAR)])
-        o = _opening(facade[i][0], ENTRANCE, facade[i][1])
+        o = _opening(facade[i][0], ENTRANCE, facade[i][1], [(-half, rooms[i])])
         if o:
             outside[i] = o
 
