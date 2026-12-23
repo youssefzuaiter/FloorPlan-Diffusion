@@ -1,4 +1,4 @@
-"""Share of validation requests answered with a finished, sensible plan within k tries.
+"""Share of validation requests answered with a plan that passes every rule within k tries.
 
 Usage: PYTHONPATH=. python scripts/v2_retry_eval.py --ckpt step_080000.pt --out DIR --seed 60000 --tries 16 [--part 0/2]
 """

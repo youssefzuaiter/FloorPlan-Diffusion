@@ -64,6 +64,8 @@ def draw(img, cx, cy, size, plan, groups, title, color):
                 cv2.fillPoly(img, [px(r.exterior.coords)], COLOR[GROUPS[g]], cv2.LINE_AA, 4)
         for d in plan["doors"]:
             cv2.fillPoly(img, [px(d["box"].exterior.coords)], (255, 255, 255), cv2.LINE_AA, 4)
+        for d in plan["windows"]:
+            cv2.fillPoly(img, [px(d["box"].exterior.coords)], (250, 215, 150), cv2.LINE_AA, 4)
         for d in plan["entrances"]:
             cv2.fillPoly(img, [px(d["box"].exterior.coords)], (60, 60, 230), cv2.LINE_AA, 4)
     cv2.putText(img, title, (cx - size // 2 - 10, cy - size // 2 - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.48, color, 1, cv2.LINE_AA)
@@ -111,7 +113,8 @@ def main():
         targets = [Polygon(p).area if len(p) > 2 else 0 for p in r["polygons_m"]]
         shift = sum(abs((q.area if q is not None else 0) - t) for q, t in zip(plan.get("rooms", []), targets)) / r["target_area"]
         res.append({"k": k, "n": r["n_target"], "accepted": r["accepted"], "ok": plan["ok"], "why": plan["why"],
-                    "finished": bool(r["accepted"] and plan["ok"]), "sensible": bool(r["accepted"] and plan["sensible"]), "room_area_shift": shift,
+                    "finished": bool(r["accepted"] and plan["ok"]), "sensible": bool(r["accepted"] and plan["sensible"]), "complete": bool(r["accepted"] and plan["complete"]),
+                    "dark": [GROUPS[groups[v]] for v in plan.get("dark", [])], "windows": len(plan.get("windows", [])), "room_area_shift": shift,
                     "through_private": [GROUPS[groups[v]] for v in plan.get("through_private", [])],
                     "narrow": [GROUPS[groups[v]] for v in plan.get("narrow", [])], **s})
         if k in show:
@@ -127,7 +130,7 @@ def main():
 def report(res):
     p = lambda k, R=res: f"{100 * np.mean([x[k] for x in R]):.1f} %"
     acc = [x for x in res if x["accepted"]]
-    print(f"plans {len(res)}: accepted {p('accepted')}, FINISHED {p('finished')}, FINISHED AND SENSIBLE {p('sensible')}")
+    print(f"plans {len(res)}: accepted {p('accepted')}, FINISHED {p('finished')}, AND SENSIBLE {p('sensible')}, AND WITH WINDOWS {p('complete')}")
     print(f"  of accepted ({len(acc)}): built ok {p('ok', acc)}, one connected space {p('one_space', acc)}, "
           f"v1 VALID {p('v1_valid', acc)}, v1 VALID with doors {p('v1_valid_doors', acc)}, "
           f"median room-area change {100 * np.median([x['room_area_shift'] for x in acc]):.1f} %")

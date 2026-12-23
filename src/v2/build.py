@@ -6,6 +6,8 @@
    scales: only the cells are scaled, until the rooms' inside area equals the requested area (plan C6).
 3. Doors: a tree of doors from the entrance reaches every room. Which neighbours get a door follows real training
    homes (door_stats.json); going through bedrooms, baths and storage is avoided where another way exists.
+4. Windows: living rooms, bedrooms, kitchens, dining rooms and larger untyped rooms get windows on outside walls, about
+   0.15 m of window per m2 of floor, as in real training homes (98 % of real living rooms and bedrooms have one).
 
 All lengths in metres. Typical real values (training floors): inside wall 0.11 m, door opening 0.77 m.
 """
@@ -27,6 +29,10 @@ from src.v2.data import GROUPS
 
 WALL_IN, WALL_OUT = 0.12, 0.25
 DOOR, ENTRANCE, DOOR_MARGIN = 0.80, 0.90, 0.05
+WINDOW_PER_M2, WINDOW_MIN, WINDOW_MAX, WINDOW_GAP = 0.15, 0.60, 2.20, 0.20
+WINDOW_ROOMS = {"living", "bedroom", "kitchen", "dining"}
+WINDOW_OTHER_M2 = 7.0  # untyped rooms from this size are treated as living space
+NEEDS_WINDOW = {"living", "bedroom"}
 CLEAR = 0.60           # free ground needed in front of the entrance
 SNAP = 0.40            # facing edges up to this far apart become one wall
 ALIGN = 0.20           # outside edges of touching rooms this close are made flush
@@ -195,12 +201,12 @@ def _spans(line: LineString, a: np.ndarray, d: np.ndarray) -> list[tuple[float, 
     return out
 
 
-def _opening(segs, width: float, free_on) -> dict | None:
-    """A door of `width` on the wall segment with the longest usable stretch, or None.
+def _free_spans(segs, free_on) -> list[dict]:
+    """Stretches of the wall segments where an opening can go.
 
     free_on lists (offset, region, inside): at that distance from the wall's centre line you must be inside (or outside)
-    the region along the whole door, so a door never opens onto solid wall."""
-    best = None
+    the region along the whole stretch, so an opening never leads into solid wall."""
+    out = []
     for p, q in segs:
         d = (q - p) / np.linalg.norm(q - p)
         n = np.array([-d[1], d[0]])
@@ -210,9 +216,16 @@ def _opening(segs, width: float, free_on) -> dict | None:
                 line = LineString([p + n * sign * offset, q + n * sign * offset])
                 ok = _spans(line.intersection(region) if inside else line.difference(region), p, d)
                 use = [(max(x[0], y[0]), min(x[1], y[1])) for x in use for y in ok if min(x[1], y[1]) > max(x[0], y[0])]
-            for lo, hi in use:
-                if hi - lo >= width + 2 * DOOR_MARGIN - 1e-6 and (best is None or hi - lo > best["span"] + 1e-9):
-                    best = {"span": hi - lo, "at": p + d * (lo + DOOR_MARGIN), "d": d, "n": n * sign}
+            out += [{"span": hi - lo, "start": p + d * lo, "d": d, "n": n * sign} for lo, hi in use]
+    return out
+
+
+def _opening(segs, width: float, free_on) -> dict | None:
+    """A door of `width` near the end of the longest usable stretch, or None."""
+    best = None
+    for s in _free_spans(segs, free_on):
+        if s["span"] >= width + 2 * DOOR_MARGIN - 1e-6 and (best is None or s["span"] > best["span"] + 1e-9):
+            best = s | {"at": s["start"] + s["d"] * DOOR_MARGIN}
     return best
 
 
@@ -238,10 +251,11 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
     outline = unary_union([cells[i] for i in ids])
     edge = unary_union([Polygon(g.exterior).boundary for g in getattr(outline, "geoms", [outline])])
     face = WALL_OUT - half
-    outside = {}
+    outside, facade, windows = {}, {}, []
     for i in ids:
-        o = _opening(_segments(cells[i].boundary.intersection(edge)), ENTRANCE,
+        facade[i] = (_segments(cells[i].boundary.intersection(edge)),
                      [(-half - step, rooms[i], True)] + [(face + t, outer, False) for t in (step, CLEAR / 2, CLEAR)])
+        o = _opening(facade[i][0], ENTRANCE, facade[i][1])
         if o:
             outside[i] = o
 
@@ -311,7 +325,20 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
         for comp in comps[1:]:
             if all(name[i] in OWN_ENTRANCE for i in comp):
                 enter(comp)
-    return {"doors": doors, "entrances": entrances, "reached": sorted(reached), "through_private": sorted(through_private)}
+    taken = unary_union([e["box"].buffer(WINDOW_GAP) for e in entrances])
+    for i in ids:
+        size = rooms[i].area
+        if name[i] not in WINDOW_ROOMS and not (name[i] == "other" and size >= WINDOW_OTHER_M2):
+            continue
+        need = max(WINDOW_PER_M2 * size, WINDOW_MIN)
+        for s in sorted(_free_spans(facade[i][0], facade[i][1] + [(0.0, taken, False)]), key=lambda s: -s["span"]):
+            width = min(s["span"] - 2 * WINDOW_GAP, WINDOW_MAX, max(need, WINDOW_MIN))
+            if need < WINDOW_MIN / 2 or width < WINDOW_MIN:
+                break
+            o = s | {"at": s["start"] + s["d"] * (s["span"] - width) / 2}
+            windows.append({"room": i, "box": _door_box(o, width, half, face)})
+            need -= width
+    return {"doors": doors, "entrances": entrances, "windows": windows, "reached": sorted(reached), "through_private": sorted(through_private)}
 
 
 # ------------------------------------------------------------------------------------------------ whole plan
@@ -319,7 +346,7 @@ def build_plan(polys_m: list, groups: list[int], area: float) -> dict:
     """Room polygons (metres) -> finished plan. `ok` is the registered rule, without the `accepted` part."""
     polys = [_largest(Polygon(p).buffer(0)) if len(p) >= 3 else None for p in polys_m]
     if any(p is None for p in polys):
-        return {"ok": False, "why": "room missing", "sensible": False}
+        return {"ok": False, "why": "room missing", "sensible": False, "complete": False}
     cells = fit_area(snap_rooms(polys), area)
     rooms = _inside(cells)
     solid = unary_union([c for c in cells if c is not None])
@@ -334,6 +361,9 @@ def build_plan(polys_m: list, groups: list[int], area: float) -> dict:
     why = ("room lost" if lost else "area" if abs(inside - area) / area > AREA_TOL else
            "no entrance" if not d["entrances"] else "room not reachable" if missing else "")
     awkward = [i for i in d["through_private"] if GROUPS[groups[i]] in OPEN_ROUTE]
-    return {"ok": not why, "why": why, "sensible": not why and not awkward, "awkward": awkward, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
+    lit = {w["room"] for w in d["windows"]}
+    dark = [i for i, g in enumerate(groups) if GROUPS[g] in NEEDS_WINDOW and i not in lit]
+    return {"ok": not why, "why": why, "sensible": not why and not awkward, "awkward": awkward, "windows": d["windows"],
+            "dark": dark, "complete": not why and not awkward and not dark, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
             "entrances": d["entrances"], "through_private": d["through_private"], "unreached": missing,
             "area_m2": inside, "narrow": [i for i, r in enumerate(rooms) if r is not None and r.buffer(-0.45).is_empty]}
