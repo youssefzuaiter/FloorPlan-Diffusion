@@ -117,3 +117,22 @@ validation floors 81.0 %.
 **Target: at least 95 % of the 432 validation requests get a sensible plan within 8 automatic tries** (`src/v2/request.py`), new seeds 60000 and
 160000 (odd and even floors run separately). The curve up to 16 tries is reported but does not decide.
 First-try results are always reported next to it: "within 8 tries" is the success rate of the whole program, not the accuracy of one drawing.
+
+## Result: target met, 97.5 % [95.5, 98.6] within 8 tries
+
+| Within k tries | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 12 | 16 |
+|---|---|---|---|---|---|---|---|---|---|
+| Sensible plan delivered | 59.7 % | 80.6 | 90.3 | 93.3 | 95.6 | 97.2 | **97.5** | 99.1 | 99.5 |
+
+| Rooms (requests) | 1-3 (26) | 4-5 (79) | 6-8 (177) | 9-11 (85) | 12-14 (35) | 15-18 (23) | 19+ (7) |
+|---|---|---|---|---|---|---|---|
+| First try | 92 % | 76 | 63 | 47 | 40 | 35 | 0 |
+| Within 8 | 100 % | 100 | 100 | 98.8 | 91.4 | 91.3 | 28.6 |
+
+1.86 tries per request on average (cap 8); single requests of 6-12 rooms took 0.9-6.6 s on the Mac (12 timed). Interior area within 0.03 %.
+**Independent checks on the 421 delivered plans:** one connected space 100 %; v1's pixel reader finds the requested room count on 100 %; v1
+VALID with doors 96.0 %, the other 17 all have a separate garage, storage or utility block; all 3,005 doors touch both rooms; every home with
+5+ rooms has a kitchen, bath and bedroom. **Copying (5+ rooms):** median similarity to the nearest training home 0.499, highest 0.813; real
+validation homes: 44 of 386 at 0.8 or more.
+**How to quote it:** "97.5 % of requests get a plan that passes all rules within 8 automatic tries; 59.7 % on the first". It is not a
+97.5 % accurate model, and the rules do not measure taste, daylight (no windows) or building regulations.

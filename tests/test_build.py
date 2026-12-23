@@ -101,3 +101,22 @@ def test_a_kitchen_behind_the_bathroom_is_not_sensible_unless_another_entrance_f
     # same rooms, but hall and kitchen touch: sensible
     plan = build_plan([row[0], row[2], row[1]], g("entry", "bath", "kitchen"), 27.0)
     assert plan["ok"] and plan["sensible"]
+
+
+def test_a_request_is_redrawn_until_a_plan_passes_and_failure_is_reported(monkeypatch):
+    import src.v2.request as R
+    types = [{"group": k} for k in g("living", "bedroom", "bath")]
+    good = [rect(0, 0, 5, 4), rect(5, 0, 4, 2.5), rect(5, 2.5, 4, 1.5)]
+    apart = [rect(0, 0, 5, 4), rect(12, 0, 4, 2.5), rect(5, 2.5, 4, 1.5)]
+
+    class Lists:
+        def sample(self, area, n):
+            return {"rooms": types}
+
+    drawn = iter([[apart, good], [good]])
+    monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: next(drawn))
+    a, b = R.fulfil(None, [(36.0, 3), (36.0, 3)], Lists(), max_tries=3)
+    assert (a["tries"], b["tries"]) == (2, 1) and len(a["plan"]["rooms"]) == 3
+    monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [apart])
+    bad = R.fulfil(None, [(36.0, 3)], Lists(), max_tries=3)[0]
+    assert bad["tries"] is None and bad["plan"] is None
