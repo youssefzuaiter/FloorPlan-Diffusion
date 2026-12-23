@@ -42,15 +42,17 @@ class RoomProgramSampler:
         self.rng = np.random.default_rng(seed)
 
     def sample(self, area: float, n: int, k: int = 5) -> dict:
-        ns = sorted(self.by_n, key=lambda m: abs(m - n))
-        pool = self.by_n[ns[0]]
-        if ns[0] != n:
-            raise ValueError(f"no training floor with {n} rooms (closest {ns[0]})")
+        # a few large room counts (such as 23) have no training floor: take the next larger one, drop its smallest rooms
+        size = min((m for m in self.by_n if m >= n), default=None)
+        if size is None or n < 1:
+            raise ValueError(f"cannot plan {n} rooms: training floors have 1 to {max(self.by_n)}")
+        pool = self.by_n[size]
         d = np.abs(np.log([f["area_m2"] for f in pool]) - math.log(area))
         donor = pool[int(self.rng.choice(np.argsort(d)[:k]))]
-        total = donor["area_m2"]
+        donor_rooms = sorted(donor["rooms"], key=lambda r: -r["area_m2"])[:n] if size > n else donor["rooms"]
+        total = sum(r["area_m2"] for r in donor_rooms)
         rooms = [{"group": r["group"], "type": r["type"], "area_m2": r["area_m2"] * area / total,
-                  "corners": [[0.0, 0.0]] * len(r["corners"])} for r in donor["rooms"]]
+                  "corners": [[0.0, 0.0]] * len(r["corners"])} for r in donor_rooms]
         return {"area_m2": area, "rooms": rooms, "donor": donor["plan"] + "/" + donor["floor"]}
 
 
@@ -105,6 +107,11 @@ ACCEPT_SCALE = (0.9, 1.1)
 WALL_BRIDGE_M = 0.4  # spaces up to this width between rooms count as walls
 ACCEPT_GAP_SHARE = 0.05
 ACCEPT_OVERLAP_SHARE = 0.05
+# Rooms must also fit together like in real homes (added 23 Dec 2026, before the 80k run: the pilot's accepted plans
+# included rooms floating metres apart). (max rooms, min share of room outline within a wall of another room, min share
+# of the bounding box filled) = 5th percentiles of real TRAINING floors with that many rooms, rounded down;
+# scripts/v2_fit_limits.py recomputes them. About 91 % of real floors pass in every group.
+FIT_LIMITS = ((2, 0.12, 0.72), (3, 0.23, 0.63), (5, 0.44, 0.68), (8, 0.52, 0.63), (11, 0.60, 0.57), (99, 0.64, 0.54))
 G3_MIN_IOU, G3_MAX_INVALID_PCT = 0.9, 5.0  # gate G3 of docs/v1_review_and_v2_plan.md, C11
 ACCEPT_REPAIR_SHARE = 0.10
 
@@ -136,6 +143,25 @@ def _poly(pts: np.ndarray) -> Polygon | None:
     if len(pts) < 3:
         return None
     return Polygon(pts)
+
+
+def fit_metrics(polys: list[Polygon]) -> dict:
+    """How well rooms fit together: outline shared with other rooms, bounding box filled, rooms touching nothing."""
+    if len(polys) < 2:
+        return {"shared_outline": 1.0, "box_fill": 1.0, "detached_rooms": 0}
+    near = [p.buffer(WALL_BRIDGE_M, join_style="mitre") for p in polys]
+    shared = [p.exterior.intersection(unary_union(near[:i] + near[i + 1:])).length for i, p in enumerate(polys)]
+    box = unary_union(polys).minimum_rotated_rectangle.area
+    return {
+        "shared_outline": sum(shared) / sum(p.exterior.length for p in polys),
+        "box_fill": sum(p.area for p in polys) / box if box > 0 else 0.0,
+        "detached_rooms": sum(x < 0.5 for x in shared),
+    }
+
+
+def fits_like_real(m: dict, n: int) -> bool:
+    _, shared, fill = next(lim for lim in FIT_LIMITS if n <= lim[0])
+    return n < 2 or (m["shared_outline"] >= shared and m["box_fill"] >= fill)
 
 
 def reproduction_iou(rooms: list[np.ndarray], real: list[np.ndarray]) -> float:
@@ -214,14 +240,18 @@ def evaluate_layout(rooms: list[np.ndarray], target_area: float, n_target: int) 
         "polygons_m": [np.asarray(p.exterior.coords)[:-1].tolist() * 1 if p is not None else [] for p in rep],
     })
     m["polygons_m"] = [[[x * s, y * s] for x, y in poly] for poly in m["polygons_m"]]
+    m["raw_polygons_m"] = [np.round(r, 3).tolist() for r in rooms]
+    m |= fit_metrics([Polygon(p) for p, v in zip(m["polygons_m"], rep_valid) if v])
+    m["fits_like_real"] = fits_like_real(m, n_target)
     # acceptance: repair and scaling may only make small corrections
-    m["accepted"] = bool(
+    m["small_corrections"] = bool(  # the pilot's acceptance rule of 23 Dec 2026, kept for comparison
         m["rooms_exact"]
         and ACCEPT_SCALE[0] <= s <= ACCEPT_SCALE[1]
         and gap <= ACCEPT_GAP_SHARE * target_area
         and overlap <= ACCEPT_OVERLAP_SHARE * target_area
         and changed <= ACCEPT_REPAIR_SHARE * target_area
     )
+    m["accepted"] = m["small_corrections"] and m["fits_like_real"]
     return m
 
 
@@ -236,6 +266,11 @@ def summarize(rows: list[dict]) -> dict:
     return {
         "layouts": len(rows),
         "accepted_pct": pct(f("accepted")),
+        "small_corrections_pct": pct(f("small_corrections")),
+        "fits_like_real_pct": pct(f("fits_like_real")),
+        "shared_outline_median_pct": round(100 * float(np.median(f("shared_outline"))), 1),
+        "box_fill_median_pct": round(100 * float(np.median(f("box_fill"))), 1),
+        "plans_with_detached_room_pct": pct([d > 0 for d in f("detached_rooms")]),
         "rooms_exact_pct": pct(f("rooms_exact")),
         "raw_rooms_exact_pct": pct([r["raw_valid_rooms"] == r["n_target"] for r in rows]),
         "raw_all_polygons_valid_pct": pct(f("raw_all_valid")),
@@ -290,7 +325,7 @@ def main() -> int:
     s = summarize(rows)
     if args.program == "real":
         s["reproduction_iou_mean"] = round(float(np.mean([r["reproduction_iou"] for r in rows])), 4)
-        # gate G3 (plan C11), meaningful only for floors the model was trained to memorize (--split train)
+    if args.program == "real" and args.split == "train":  # gate G3 (plan C11): only for floors it had to memorize
         s["g3_pass"] = bool(s["reproduction_iou_mean"] >= G3_MIN_IOU and s["raw_invalid_polygons_pct"] < G3_MAX_INVALID_PCT)
     s |= {"ckpt": str(args.ckpt), "program": args.program, "steps": args.steps,
                            "guidance": args.guidance, "split": args.split}

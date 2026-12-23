@@ -41,3 +41,23 @@ fit together. Medians:
 Cause: the model draws each room as an independent polygon. Plan C5 decided on a complete layout with shared boundaries and
 an exterior boundary; this first model does not have them.
 Not measured yet: comparison with v1 on the same metric, copying of training floors, the v1 VALID rule.
+
+# Registered before the 80,000-step run (23 Dec 2026)
+
+**Stricter acceptance rule** (`accepted` in `src/v2/sample.py`): the old small-corrections rule AND rooms fit together like in
+real homes: share of room outline within 40 cm of another room, and share of the bounding box filled, each at least the 5th
+percentile of real *training* floors with a similar room count (`scripts/v2_fit_limits.py`). A single limit for all sizes was
+rejected because no real 2-room floor would pass it.
+
+| All 432 validation floors, first try | Accepted (stricter) | Old rule | Fits like real |
+|---|---|---|---|
+| Real floors | 92.1 % | 100 % | 92.1 % |
+| Pilot, sampled programs (area + room count only) | **25.7 %** | 45.8 % | 53.7 % |
+| Pilot, real room lists | 25.2 % | 43.5 % | 53.0 % |
+
+**The run:** same code, data, model and settings as the pilot, 80,000 steps instead of 20,000 (the cosine learning rate is
+spread over 80,000). Only the length changes.
+
+**Decision rule (owner, 23 Dec 2026):** `accepted_pct` at step 80,000, averaged weights, all 432 validation floors, sampled
+programs, first try, 100 DDIM steps, guidance 1, seed 0. **At least 60 %: continue with this model. Below 60 %: stop it and
+build the shared-wall version.** Everything else (earlier checkpoints, real room lists, retries) is reported, not decisive.
