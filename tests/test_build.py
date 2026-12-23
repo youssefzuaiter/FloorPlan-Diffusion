@@ -138,3 +138,15 @@ def test_a_bedroom_without_an_outside_wall_is_not_complete():
     ring = [rect(0, 0, 9, 3), rect(0, 6, 9, 3), rect(0, 3, 3, 3), rect(6, 3, 3, 3), rect(3, 3, 3, 3)]
     plan = build_plan(ring, g("living", "kitchen", "entry", "bath", "bedroom"), 81.0)
     assert plan["sensible"] and plan["dark"] == [4] and not plan["complete"]
+
+
+def test_a_hall_or_a_pinch_point_that_is_too_narrow_to_walk_is_not_complete():
+    # living room - hall - bedroom; the hall is 1.4 m wide, then 0.7 m between wall centres (0.58 m clear)
+    for wide, ok in ((1.4, True), (0.7, False)):
+        plan = build_plan([rect(0, 0, 4, 4), rect(4, 0, wide, 4), rect(4 + wide, 0, 4, 4)], g("living", "entry", "bedroom"),
+                          4 * (8 + wide) * 0.93)
+        assert plan["sensible"] and not plan["dark"] and plan["complete"] is ok
+    # an L-shaped hall that is wide at both ends but has a 60 cm neck in the middle
+    neck = np.array([[4, 0], [6, 0], [6, 2], [4.6, 2], [4.6, 3], [6, 3], [6, 5], [4, 5]], float)
+    plan = build_plan([rect(0, 0, 4, 2), neck, rect(6, 3, 4, 2)], g("living", "entry", "bedroom"), 21.0)
+    assert plan["ok"] and 2 in plan["tight"] and not plan["complete"]

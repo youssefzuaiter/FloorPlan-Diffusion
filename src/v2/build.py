@@ -42,6 +42,8 @@ GRID = 0.001           # coordinates are kept on a 1 mm grid so shared walls coi
 AREA_TOL = 0.02
 PRIVATE = {"bedroom", "bath", "closet", "storage", "garage"}
 OPEN_ROUTE = {"living", "kitchen", "dining", "entry", "bedroom"}  # sensible: reached without crossing a private room
+WALK = 0.70  # metres: clear path from the entrance to every room in NEEDS_PATH (98 % of real homes have it)
+NEEDS_PATH = OPEN_ROUTE | {"bath"}
 OWN_ENTRANCE = {"garage", "storage", "utility"}
 ENTRANCE_ORDER = ("entry", "living", "kitchen", "dining", "utility", "other", "bedroom", "storage", "garage", "closet", "bath")
 OPEN_PAIRS_MIN_P = 0.65  # living, dining, kitchen and entry also get a second link when real homes usually have one
@@ -341,6 +343,15 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
     return {"doors": doors, "entrances": entrances, "windows": windows, "reached": sorted(reached), "through_private": sorted(through_private)}
 
 
+def tight_rooms(rooms: list[Polygon], doors: list[dict], entrances: list[dict], width: float) -> list[int]:
+    """Rooms narrower than `width` metres everywhere, or that a clear path of that width from an entrance does not reach."""
+    free = unary_union(list(rooms) + [d["box"].buffer(2 * GRID, join_style="mitre") for d in doors + entrances])
+    path = free.buffer(-width / 2, join_style="mitre")
+    pieces = [g for g in getattr(path, "geoms", [path]) if not g.is_empty]
+    walk = [g for g in pieces if any(g.distance(e["box"]) <= width / 2 + 0.01 for e in entrances)]
+    return [i for i, r in enumerate(rooms) if r.buffer(-width / 2, join_style="mitre").is_empty or not any(g.intersects(r) for g in walk)]
+
+
 # ------------------------------------------------------------------------------------------------ whole plan
 def build_plan(polys_m: list, groups: list[int], area: float) -> dict:
     """Room polygons (metres) -> finished plan. `ok` is the registered rule, without the `accepted` part."""
@@ -363,7 +374,8 @@ def build_plan(polys_m: list, groups: list[int], area: float) -> dict:
     awkward = [i for i in d["through_private"] if GROUPS[groups[i]] in OPEN_ROUTE]
     lit = {w["room"] for w in d["windows"]}
     dark = [i for i, g in enumerate(groups) if GROUPS[g] in NEEDS_WINDOW and i not in lit]
-    return {"ok": not why, "why": why, "sensible": not why and not awkward, "awkward": awkward, "windows": d["windows"],
-            "dark": dark, "complete": not why and not awkward and not dark, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
+    tight = [] if why else [i for i in tight_rooms(rooms, d["doors"], d["entrances"], WALK) if GROUPS[groups[i]] in NEEDS_PATH]
+    return {"ok": not why, "why": why, "tight": tight, "sensible": not why and not awkward, "awkward": awkward, "windows": d["windows"],
+            "dark": dark, "complete": not why and not awkward and not dark and not tight, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
             "entrances": d["entrances"], "through_private": d["through_private"], "unreached": missing,
             "area_m2": inside, "narrow": [i for i, r in enumerate(rooms) if r is not None and r.buffer(-0.45).is_empty]}

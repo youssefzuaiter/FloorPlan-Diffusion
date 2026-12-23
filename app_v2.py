@@ -63,6 +63,7 @@ def checks_markdown(result: dict) -> str:
             ("Inside area, without walls", f"{plan['area_m2']:.1f} m² of {result['area']:.0f} m²"),
             ("Every room can be reached", f"{doors} inside door{'s' * (doors != 1)}, {outside} outside door{'s' * (outside != 1)}"),
             ("Main rooms and bedrooms not behind a private room", "yes"),
+            ("Clear 70 cm path to every main room, bedroom and bathroom", "yes"),
             ("Window in every living room and bedroom", f"{windows} window{'s' * (windows != 1)}")]
     tries = "the first try" if result["tries"] == 1 else f"try {result['tries']}"
     return "\n".join([f"### All checks passed on {tries}", "", "| Check | Result |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows])
