@@ -174,3 +174,12 @@ Result: met, but narrowly: **95.1 % [92.7, 96.8] within 8 tries, 45.1 % on the f
 **Builder change afterwards:** doors used to go 5 cm from a corner; now the place with 70 cm of free floor on both sides comes first. On the
 three building seeds complete plans rise from 51.4 / 52.5 / 50.5 % to 53.9 / 56.0 / 55.1 % on the first try (real homes 77.5 to 78.5 %); no
 other rule changed. Confirmed on new validation seeds 90000 and 190000 before the test split is opened.
+Confirmed: **97.0 % [94.9, 98.2] within 8 tries, 56.7 % [52.0, 61.3] on the first** (up to 18 rooms: 97.9 / 57.2 %).
+
+# Final test (registered 23 Dec 2026, before the test split was opened)
+Frozen: weights `step_080000.pt`, sampler, builder and every rule, at the commit that adds this section. The 410 test floors have not been
+used for training, for any choice, or for any measurement of v2 before. They give the requests (area and number of rooms).
+- **Decisive:** share of all 410 requests that get a complete plan within 8 tries, seeds 110000 and 210000. **Target: at least 95 %.**
+- Reported next to it: first try; up to 18 rooms (the app's limit); by number of rooms; one plain drawing per floor (seed 110000) for the raw
+  room count and area before any repair; the real test floors through the same builder and rules.
+- Run once. Whatever comes out is the result, and the rules do not change afterwards.
