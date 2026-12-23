@@ -34,4 +34,5 @@ with (a.out / f"requests_part{part}.jsonl").open("w") as f:
     for i, r in zip(ids, res):
         f.write(json.dumps({"k": i, "target_area": r["area"], "n_target": r["rooms"], "tries": r["tries"],
                             "area_m2": r["plan"]["area_m2"] if r["plan"] else None,
-                            "polygons_m": r.get("polygons_m"), "groups": [GROUPS[g] for g in r.get("groups", [])]}) + "\n")
+                            "polygons_m": r.get("polygons_m"), "asked": [GROUPS[g] for g in r.get("asked", [])],
+                            "groups": [GROUPS[g] for g in r.get("groups", [])], "names": r["plan"]["names"] if r["plan"] else []}) + "\n")

@@ -4,7 +4,7 @@
     python app_v2.py --share         # also a temporary public link
 
 The model (src/v2) draws room shapes, src/v2/build.py turns them into a building, and every plan is checked. If a plan
-fails a check, another one is drawn, up to 8 times. Version 1 (pixels) is still in app.py.
+fails a check, another one is drawn, up to 16 times. Version 1 (pixels) is still in app.py.
 
 Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt).
 """
@@ -70,7 +70,7 @@ def checks_markdown(result: dict) -> str:
 
 
 def room_table(result: dict) -> list[list]:
-    rows = [[name, round(r.area, 1)] for name, r in zip(room_names(result["groups"]), result["plan"]["rooms"])]
+    rows = [[name, round(r.area, 1)] for name, r in zip(result["plan"].get("names") or room_names(result["groups"], result["plan"]), result["plan"]["rooms"])]
     return sorted(rows, key=lambda r: -r[1])
 
 

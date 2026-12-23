@@ -14,10 +14,7 @@ All lengths in metres. Typical real values (training floors): inside wall 0.11 m
 
 from __future__ import annotations
 
-import heapq
-import json
 import math
-from pathlib import Path
 
 import numpy as np
 from shapely import set_precision
@@ -26,6 +23,7 @@ from shapely.geometry import LineString, Polygon, box
 from shapely.ops import linemerge, unary_union
 
 from src.v2.data import GROUPS
+from src.v2.routes import HALL_ROOMS, OPEN_ROUTE, OWN_ENTRANCE, P_LINK, USUAL, components, front_door, name_rooms, neighbours, odd_sizes, off_hall
 
 WALL_IN, WALL_OUT = 0.12, 0.25
 DOOR, ENTRANCE, DOOR_MARGIN = 0.80, 0.90, 0.05
@@ -40,16 +38,10 @@ MIN_OVERLAP = 0.20     # edges must run side by side for at least this long
 MIN_ROOM_M2 = 0.25
 GRID = 0.001           # coordinates are kept on a 1 mm grid so shared walls coincide exactly
 AREA_TOL = 0.02
-PRIVATE = {"bedroom", "bath", "closet", "storage", "garage"}
-OPEN_ROUTE = {"living", "kitchen", "dining", "entry", "bedroom"}  # sensible: reached without crossing a private room
 WALK = 0.70  # metres: clear path from the entrance to every room in NEEDS_PATH (98 % of real homes have it)
 NEEDS_PATH = OPEN_ROUTE | {"bath"}
-OWN_ENTRANCE = {"garage", "storage", "utility"}
-ENTRANCE_ORDER = ("entry", "living", "kitchen", "dining", "utility", "other", "bedroom", "storage", "garage", "closet", "bath")
 OPEN_PAIRS_MIN_P = 0.65  # living, dining, kitchen and entry also get a second link when real homes usually have one
 
-_STATS = json.loads((Path(__file__).parent / "door_stats.json").read_text())
-P_LINK = np.array(_STATS["p_link"])
 
 
 # ------------------------------------------------------------------------------------------------ geometry helpers
@@ -252,11 +244,12 @@ def _door_box(o: dict, width: float, before: float, after: float) -> Polygon:
     return box(*np.min(c, 0), *np.max(c, 0))
 
 
-def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer, groups: list[int]) -> dict:
-    """Doors are placed against the finished rooms, not the cells: a thin part of a cell can vanish inside the walls."""
+def possible_openings(cells: list[Polygon | None], rooms: list[Polygon | None], outer) -> dict:
+    """Every place where a door, the front door or a window could go, whatever the rooms are called.
+
+    Judged on the finished rooms, not the cells: a thin part of a cell can vanish inside the walls."""
     ids = [i for i, c in enumerate(cells) if c is not None and rooms[i] is not None]
     half, step = WALL_IN / 2, 0.01
-    name = [GROUPS[g] for g in groups]
     walls = {}
     for x, i in enumerate(ids):
         for j in ids[x + 1:]:
@@ -269,63 +262,29 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
     outline = unary_union([cells[i] for i in ids])
     edge = unary_union([Polygon(g.exterior).boundary for g in getattr(outline, "geoms", [outline])])
     face = WALL_OUT - half
-    outside, facade, windows = {}, {}, []
+    outside, facade = {}, {}
     for i in ids:
         facade[i] = (_segments(cells[i].boundary.intersection(edge)),
                      [(-half - step, rooms[i], True)] + [(face + t, outer, False) for t in (step, CLEAR / 2, CLEAR)])
         o = _opening(facade[i][0], ENTRANCE, facade[i][1], [(-half, rooms[i])])
         if o:
             outside[i] = o
+    return {"ids": ids, "walls": walls, "outside": outside, "facade": facade}
 
-    nb = {i: {} for i in ids}
-    for i, j in walls:
-        cost = -math.log(P_LINK[groups[i], groups[j]])
-        nb[i][j] = nb[j][i] = cost
-    comps, seen = [], set()
-    for i in ids:
-        if i not in seen:
-            comp, todo = {i}, [i]
-            while todo:
-                for v in nb[todo.pop()]:
-                    if v not in comp:
-                        comp.add(v)
-                        todo.append(v)
-            seen |= comp
-            comps.append(comp)
-    comps.sort(key=lambda c: (-len(c), -sum(cells[i].area for i in c)))
 
-    doors, entrances, reached, through_private = [], [], set(), []
+def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], where: dict, groups: list[int]) -> dict:
+    """Choose the doors, entrances and windows from `possible_openings`, given what every room is."""
+    ids, walls, outside, facade = where["ids"], where["walls"], where["outside"], where["facade"]
+    half, face = WALL_IN / 2, WALL_OUT - WALL_IN / 2
+    name = [GROUPS[g] for g in groups]
+    nb = neighbours(ids, walls, name)
+    comps = sorted(components(ids, walls), key=lambda c: (-len(c), -sum(cells[i].area for i in c)))
+    doors, entrances, windows, reached, through_private, off = [], [], [], set(), [], []
 
-    def tree(root: int) -> tuple[dict, dict, list[int]]:
-        """Cheapest routes from the entrance; also the rooms whose route crosses a private room (or enters by one)."""
-        best, prev, heap = {root: 0.0}, {}, [(0.0, root)]
-        while heap:
-            c, u = heapq.heappop(heap)
-            if c > best[u]:
-                continue
-            for v, w in nb[u].items():
-                total = c + w + (4.0 if name[u] in PRIVATE and u != root else 0.0)
-                if total < best.get(v, math.inf):
-                    best[v], prev[v] = total, u
-                    heapq.heappush(heap, (total, v))
-        crossing = []
-        for v in prev:
-            u, private = prev[v], name[root] in PRIVATE
-            while u != root:
-                private |= name[u] in PRIVATE
-                u = prev[u]
-            if private:
-                crossing.append(v)
-        return best, prev, crossing
-
-    def enter(comp: set[int]) -> bool:
-        cand = [i for i in comp if i in outside]
-        if not cand:
-            return False
-        routes = {i: tree(i) for i in cand}
-        root = min(cand, key=lambda i: (sum(name[v] in OPEN_ROUTE for v in routes[i][2]), ENTRANCE_ORDER.index(name[i]),
-                                        sum(nb[i].values()) / max(len(nb[i]), 1)))
-        best, prev, crossing = routes[root]
+    def enter(comp: set[int], main: bool) -> None:
+        if (found := front_door(comp, nb, outside, name)) is None:
+            return
+        root, best, prev, crossing = found
         entrances.append({"room": root, "box": _door_box(outside[root], ENTRANCE, half, face)})
         links = {tuple(sorted(e)) for e in prev.items()}
         for i, j in walls:
@@ -336,13 +295,14 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
             doors.append({"rooms": (i, j), "box": _door_box(walls[i, j], DOOR, half, half)})
         reached.update(best)
         through_private.extend(crossing)
-        return True
+        if main:
+            off.extend(off_hall(name, root, prev))
 
     if comps:
-        enter(comps[0])
+        enter(comps[0], True)
         for comp in comps[1:]:
             if all(name[i] in OWN_ENTRANCE for i in comp):
-                enter(comp)
+                enter(comp, False)
     taken = unary_union([e["box"].buffer(WINDOW_GAP) for e in entrances])
     for i in ids:
         size = rooms[i].area
@@ -356,7 +316,17 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], outer,
             o = s | {"at": s["start"] + s["d"] * (s["span"] - width) / 2}
             windows.append({"room": i, "box": _door_box(o, width, half, face)})
             need -= width
-    return {"doors": doors, "entrances": entrances, "windows": windows, "reached": sorted(reached), "through_private": sorted(through_private)}
+    return {"doors": doors, "entrances": entrances, "windows": windows, "reached": sorted(reached), "through_private": sorted(through_private),
+            "off_hall": off}
+
+
+def _width(room: Polygon) -> float:
+    """Side of the widest square that fits in the room (to about 3 cm)."""
+    lo, hi = 0.0, 8.0
+    for _ in range(8):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if room.buffer(-mid / 2, join_style="mitre").is_empty else (mid, hi)
+    return lo
 
 
 def tight_rooms(rooms: list[Polygon], doors: list[dict], entrances: list[dict], width: float) -> list[int]:
@@ -368,18 +338,120 @@ def tight_rooms(rooms: list[Polygon], doors: list[dict], entrances: list[dict], 
     return [i for i, r in enumerate(rooms) if r.buffer(-width / 2, join_style="mitre").is_empty or not any(g.intersects(r) for g in walk)]
 
 
+# ------------------------------------------------------------------------------------------------ hallway
+HALL_WIDTH = 1.10  # clear width of a hallway that the builder adds
+GIVES = {"living", "kitchen", "dining", "bedroom", "storage", "entry", "utility"}  # rooms that can give up a strip for it
+
+
+def hall_extensions(cells: list[Polygon], name: list[str], off: list[int], front: bool = False, most: int = 8) -> list[list[Polygon]]:
+    """New versions of the cells in which a hall reaches one of the rooms in `off`, or an outside wall (`front`: the front
+    door does not lead into a hall yet), smallest change first.
+
+    A straight strip, HALL_WIDTH wide, is taken from a room between the hall and that room, along one of its walls. The
+    room that gives it stays in one piece and keeps a usual size."""
+    w, touch = HALL_WIDTH + WALL_IN, DOOR + WALL_IN + 2 * DOOR_MARGIN
+    halls = [i for i, n in enumerate(name) if n == "entry"]
+    outline = unary_union(cells)
+    outline = max(getattr(outline, "geoms", [outline]), key=lambda g: g.area)
+    found = []
+    for r, giver in enumerate(cells):
+        targets = [(b, cells[b]) for b in off if b != r and cells[b].distance(giver) < GRID] + ([(-1, outline)] if front else [])
+        if name[r] not in GIVES or name[r] == "entry" or not targets:
+            continue
+        for h in halls:
+            if cells[h].distance(giver) >= GRID:
+                continue
+            for axis in (0, 1):
+                lines = sorted({round(c[axis], 3) for p in (giver, cells[h], *(t for b, t in targets if b >= 0)) for c in p.exterior.coords})
+                lo, hi = giver.bounds[1 - axis], giver.bounds[3 - axis]
+                for start in sorted({round(v, 3) for c in lines for v in (c, c - w)}):
+                    if start < giver.bounds[axis] - GRID or start + w > giver.bounds[axis + 2] + GRID:
+                        continue
+                    band = box(start, lo, start + w, hi) if axis == 0 else box(lo, start, hi, start + w)
+                    for piece in getattr(band.intersection(giver), "geoms", [band.intersection(giver)]):
+                        if piece.geom_type != "Polygon" or piece.area < 0.3:
+                            continue
+                        found += _trimmed(piece, 1 - axis, giver, cells[h], targets, touch, r, h)
+    out, seen = [], set()
+    for area, r, h, b, strip in sorted(found, key=lambda f: f[0]):
+        if (r, h, b) in seen and len(seen) > 2 or len(out) >= most:
+            continue
+        rest, hall = set_precision(cells[r].difference(strip), GRID), set_precision(cells[h].union(strip), GRID)
+        lo, _, wide = USUAL[name[r]]
+        if rest.geom_type != "Polygon" or hall.geom_type != "Polygon" or rest.interiors or hall.interiors \
+                or rest.area < max(lo, 0.55 * cells[r].area) or _width(rest) < wide:
+            continue
+        seen.add((r, h, b))
+        out.append([rest if i == r else hall if i == h else c for i, c in enumerate(cells)])
+    return out
+
+
+def _trimmed(piece: Polygon, along: int, giver: Polygon, hall: Polygon, targets, touch: float, r: int, h: int) -> list[tuple]:
+    """The shortest part of a strip that still touches the hall and a target room for the width of a door."""
+    lo, hi = piece.bounds[along], piece.bounds[along + 2]
+
+    def spans(other: Polygon) -> list[tuple[float, float]]:
+        shared = piece.boundary.intersection(other.boundary)
+        return [(g.bounds[along], g.bounds[along + 2]) for g in getattr(shared, "geoms", [shared]) if not g.is_empty]
+
+    out = []
+    for b, cell in targets:
+        ends = {lo, hi}
+        for a, z in spans(hall) + spans(cell):
+            ends |= {v for v in (a, z, a + touch, z - touch) if lo <= v <= hi}
+        ends = sorted(ends)
+        best = None
+        for x, a in enumerate(ends):
+            for z in ends[x + 1:]:
+                if z - a < 0.3 or best is not None and z - a >= best[0]:
+                    continue
+                cut = box(a, piece.bounds[1], z, piece.bounds[3]) if along == 0 else box(piece.bounds[0], a, piece.bounds[2], z)
+                strip = piece.intersection(cut)
+                if strip.geom_type == "Polygon" and strip.boundary.intersection(hall.boundary).length >= touch \
+                        and strip.boundary.intersection(cell.boundary).length >= touch:
+                    best = z - a, strip
+        if best is not None:
+            out.append((best[1].area, r, h, b, best[1]))
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ whole plan
-def build_plan(polys_m: list, groups: list[int], area: float) -> dict:
-    """Room polygons (metres) -> finished plan. `ok` is the registered rule, without the `accepted` part."""
+def build_plan(polys_m: list, groups: list[int], area: float, rename: bool = True) -> dict:
+    """Room polygons (metres) -> finished plan. `complete` = every rule passed, without the `accepted` part.
+
+    With `rename`, rooms may swap names, and a hall may be extended, to give the home sensible routes. The result's
+    `groups` say what every room is in the end; `take[i]` is the room whose name room i got."""
     polys = [_largest(Polygon(p).buffer(0)) if len(p) >= 3 else None for p in polys_m]
     if any(p is None for p in polys):
         return {"ok": False, "why": "room missing", "sensible": False, "complete": False}
     cells = fit_area(snap_rooms(polys), area)
+    plan = _finish(cells, groups, area, rename)
+    names = lambda: [GROUPS[g] for g in plan["groups"]]
+    trouble = lambda p: (bool(p["why"]), len(p["off_hall"]) + len(p["awkward"]) + len(p["dark"]) + len(p["tight"]) + len(p["odd"]))
+    while rename and not plan["why"] and plan["off_hall"] and len(cells) >= HALL_ROOMS and "entry" in names():
+        tries = [_finish(fit_area(c, area), plan["groups"], area, rename=True) for c in
+                 hall_extensions(plan["cells"], names(), plan["off_hall"], names()[plan["entrances"][0]["room"]] != "entry")]
+        better = min(tries, key=trouble, default=None)
+        if better is None or trouble(better) >= trouble(plan):
+            break
+        plan = better | {"take": [plan["take"][t] for t in better["take"]], "hall_added": True}
+    return plan
+
+
+def _finish(cells: list[Polygon | None], groups: list[int], area: float, rename: bool = False) -> dict:
+    """Cells -> walls, doors, windows and every check. `rename` lets rooms swap names first (`name_rooms`)."""
     rooms = _inside(cells)
     solid = unary_union([c for c in cells if c is not None])
     outer = solid.buffer(WALL_OUT - WALL_IN / 2, join_style="mitre")
     outer = unary_union([Polygon(g.exterior) for g in getattr(outer, "geoms", [outer])])
-    d = place_doors(cells, rooms, outer, groups)
+    where = possible_openings(cells, rooms, outer)
+    take = list(range(len(rooms)))
+    if rename and all(r is not None for r in rooms):
+        lit = {i for i in where["ids"] if any(x["span"] >= WINDOW_MIN + 2 * WINDOW_GAP for x in _free_spans(*where["facade"][i]))}
+        take = name_rooms([GROUPS[g] for g in groups], list(where["walls"]), where["outside"], lit, [r.area for r in rooms], [_width(r) for r in rooms])
+    groups = [groups[t] for t in take]
+    d = place_doors(cells, rooms, where, groups)
+    odd = [] if any(x is None for x in rooms) else odd_sizes([GROUPS[g] for g in groups], [x.area for x in rooms], [_width(x) for x in rooms])
     openings = [x["box"] for x in d["doors"] + d["entrances"]]
     walls = outer.difference(unary_union([r for r in rooms if r is not None] + openings))
     inside = sum(r.area for r in rooms if r is not None)
@@ -392,6 +464,8 @@ def build_plan(polys_m: list, groups: list[int], area: float) -> dict:
     dark = [i for i, g in enumerate(groups) if GROUPS[g] in NEEDS_WINDOW and i not in lit]
     tight = [] if why else [i for i in tight_rooms(rooms, d["doors"], d["entrances"], WALK) if GROUPS[groups[i]] in NEEDS_PATH]
     return {"ok": not why, "why": why, "tight": tight, "sensible": not why and not awkward, "awkward": awkward, "windows": d["windows"],
-            "dark": dark, "complete": not why and not awkward and not dark and not tight, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
-            "entrances": d["entrances"], "through_private": d["through_private"], "unreached": missing,
+            "dark": dark, "complete": not why and not awkward and not dark and not tight and not d["off_hall"]
+            and not odd and outer.geom_type == "Polygon", "odd": odd, "one_piece": outer.geom_type == "Polygon",
+            "groups": groups, "take": take, "cells": cells, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
+            "entrances": d["entrances"], "through_private": d["through_private"], "off_hall": d["off_hall"], "unreached": missing,
             "area_m2": inside, "narrow": [i for i, r in enumerate(rooms) if r is not None and r.buffer(-0.45).is_empty]}

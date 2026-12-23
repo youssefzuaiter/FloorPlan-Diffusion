@@ -210,3 +210,31 @@ accepted shapes 78.8 % (real test floors 94.9 %).
 similarity to the nearest training home 0.502, 99th percentile 0.802, highest 0.870.
 **Limits:** "complete" means the plan passes these written rules. No architect has judged the plans, and the rules do not cover building
 regulations. The builder draws walls, doors and windows; the neural network draws the room shapes.
+
+# Hallway layouts (after the final test; registered 23 Dec 2026, before measuring)
+The owner looked at the plans and found layouts that no rule caught: bedrooms reached through the living room, bathrooms through a closet, and
+rooms called only "Room". Measured on homes with 5 or more rooms:
+
+| | Delivered validation plans, final-test version (373) | Real training homes (3,718) |
+|---|---|---|
+| Some bedroom only reached through a living room, kitchen or dining room (or worse) | 48.8 % | 11.9 % |
+| A bathroom only reached through a closet, storage, utility room or another bathroom | 8.0 % | 9.0 % |
+| Has a room called only "Room" | 69.7 % | 86.9 % |
+
+**The final test result above stays as it is: it describes commit `f63adeb`.** The test split is used up, so this change is measured on validation only.
+
+**What changes (same weights, no training):**
+- Room lists come only from the 959 training homes built around a hall (`src/v2/hub_homes.json`); untyped rooms get a name by size and doors.
+- Rooms may swap names until the routes make sense (`name_rooms` in `src/v2/routes.py`); the mix of rooms stays the same.
+- A hall may be extended by a strip 1.10 m wide to a room, or to the outside wall, that it does not reach (`hall_extensions` in `src/v2/build.py`).
+- Up to 16 automatic tries instead of 8.
+
+**New rules, added to all earlier ones.** With 5 or more rooms: the front door leads into a hall and all halls are joined; every bedroom, the living room
+and a bathroom open from a hall; further bathrooms open from a hall, a bedroom or another bathroom; kitchen and dining room open from a hall, the
+living room or each other; no hall takes more than 25 % of the home. In every home: no main room is behind a closet, storage room or garage; only a
+closet or bathroom is behind a bedroom; living room, bedrooms, kitchen, dining room and main bathroom have at least a usual size (about the 5th
+percentile of training homes); the building is in one piece.
+
+Built on two sets of single drawings (seeds 7000 and 8000): about a third pass on the first try.
+**Target: at least 95 % of the 425 validation requests with up to 18 rooms (the app's limit) get such a plan within 16 tries**, new seeds 120000 and
+220000. Reported next to it: first try, within 8, all 432 requests, and by number of rooms.
