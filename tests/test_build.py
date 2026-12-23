@@ -120,3 +120,21 @@ def test_a_request_is_redrawn_until_a_plan_passes_and_failure_is_reported(monkey
     monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [apart])
     bad = R.fulfil(None, [(36.0, 3)], Lists(), max_tries=3)[0]
     assert bad["tries"] is None and bad["plan"] is None
+
+
+def test_windows_go_on_outside_walls_and_stay_clear_of_the_entrance():
+    # living room with the only entrance, a bedroom, and a bath that should get no window
+    plan = build_plan([rect(0, 0, 5, 4), rect(5, 0, 4, 4), rect(0, 4, 3, 2)], g("living", "bedroom", "bath"), 42.0)
+    assert plan["complete"] and {w["room"] for w in plan["windows"]} == {0, 1}
+    rooms = unary_union(plan["rooms"])
+    for w in plan["windows"]:
+        assert w["box"].intersection(rooms).area < 1e-4
+        assert plan["outer"].buffer(0.001).covers(w["box"])
+        assert plan["outer"].exterior.intersection(w["box"].buffer(0.002)).length >= 0.59  # reaches the outside
+        assert all(w["box"].distance(e["box"]) > 0.19 for e in plan["entrances"])
+
+
+def test_a_bedroom_without_an_outside_wall_is_not_complete():
+    ring = [rect(0, 0, 9, 3), rect(0, 6, 9, 3), rect(0, 3, 3, 3), rect(6, 3, 3, 3), rect(3, 3, 3, 3)]
+    plan = build_plan(ring, g("living", "kitchen", "entry", "bath", "bedroom"), 81.0)
+    assert plan["sensible"] and plan["dark"] == [4] and not plan["complete"]

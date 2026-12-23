@@ -136,3 +136,13 @@ VALID with doors 96.0 %, the other 17 all have a separate garage, storage or uti
 validation homes: 44 of 386 at 0.8 or more.
 **How to quote it:** "97.5 % of requests get a plan that passes all rules within 8 automatic tries; 59.7 % on the first". It is not a
 97.5 % accurate model, and the rules do not measure taste, daylight (no windows) or building regulations.
+
+# Windows, and the final rule (registered 23 Dec 2026, before measuring)
+Windows are placed by the builder on outside walls: living rooms, bedrooms, kitchens, dining rooms and untyped rooms from 7 m2, about 0.15 m
+of window per m2 of floor, 0.6-2.2 m wide, clear of the entrance and with 0.6 m of free ground outside. The numbers come from 600 real
+training floors (4,109 windows): 98 % of living rooms and bedrooms have one, 76 % of kitchens, 25 % of baths.
+
+A plan is **complete** if it is sensible AND every living room and bedroom has a window. On the three seeds used while building: 57.6 / 60.0 /
+57.4 % on the first try (without the window rule 58.3 / 60.4 / 58.3 %); real validation floors 80.3 %.
+
+**Target: at least 95 % of the 432 validation requests get a complete plan within 8 tries**, new seeds 70000 and 170000.
