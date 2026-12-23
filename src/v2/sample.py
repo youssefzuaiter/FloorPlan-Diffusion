@@ -32,12 +32,23 @@ from src.v2.model import CornerDenoiser, ModelConfig
 
 
 # ----------------------------------------------------------------------------------------- room program
-class RoomProgramSampler:
-    """P(types, area fractions, corner counts | A, N) from real training floors (nearest log area, same N)."""
+COMPLETE_GROUPS = ("kitchen", "bath", "bedroom")
+MIN_ROOMS_COMPLETE = 5
 
-    def __init__(self, train_floors: list[dict], seed: int = 0):
+
+class RoomProgramSampler:
+    """P(types, area fractions, corner counts | A, N) from real training floors (nearest log area, same N).
+
+    Requests with MIN_ROOMS_COMPLETE or more rooms only borrow from floors that have every group in COMPLETE_GROUPS:
+    a quarter of such training floors have no labelled kitchen, mostly because rooms are untyped in the data.
+    """
+
+    def __init__(self, train_floors: list[dict], seed: int = 0, complete: bool = True):
         self.by_n: dict[int, list[dict]] = {}
+        need = {GROUPS.index(g) for g in COMPLETE_GROUPS}
         for fl in train_floors:
+            if complete and len(fl["rooms"]) >= MIN_ROOMS_COMPLETE and not need <= {r["group"] for r in fl["rooms"]}:
+                continue
             self.by_n.setdefault(len(fl["rooms"]), []).append(fl)
         self.rng = np.random.default_rng(seed)
 
@@ -71,8 +82,12 @@ X0_RANGE = 1.0
 
 @torch.no_grad()
 def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.0, seed: int = 0,
-             device: str = "cpu") -> list[list[np.ndarray]]:
-    """One layout per program: a list of (n_i, 2) corner arrays in metres."""
+             device: str = "cpu", eta: float = 1.0) -> list[list[np.ndarray]]:
+    """One layout per program: a list of (n_i, 2) corner arrays in metres.
+
+    eta = 1 adds fresh noise at every step (as in DDPM); eta = 0 is plain DDIM. With the complete room programs, eta = 1
+    raised first-try acceptance from 67.5 % to 82.9 % on validation (two seeds, docs/v2_long80k_results.md).
+    """
     batch = [encode(p) for p in programs]
     b = {k: torch.stack([x[k] for x in batch]).to(device) for k in batch[0]}
     valid = b["valid"]
@@ -88,7 +103,7 @@ def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.
         if guidance != 1.0:
             eps_u = model(x, tt, b, torch.ones(B, dtype=torch.bool, device=device))
             eps = eps_u + guidance * (eps - eps_u)
-        x = sched.step(eps, t, x).prev_sample * valid[..., None]
+        x = sched.step(eps, t, x, eta=eta, generator=g if eta else None).prev_sample * valid[..., None]
     out = []
     xs = x.cpu().numpy() * COORD_SCALE
     for i, p in enumerate(programs):
@@ -297,6 +312,8 @@ def main() -> int:
                     help="real: types/areas of each validation floor; sampled: room-program sampler from (A, N)")
     ap.add_argument("--steps", type=int, default=100)
     ap.add_argument("--guidance", type=float, default=1.0)
+    ap.add_argument("--eta", type=float, default=1.0, help="1: fresh noise at every step; 0: plain DDIM")
+    ap.add_argument("--any-program", action="store_true", help="also borrow room lists without kitchen, bath or bedroom")
     ap.add_argument("--batch", type=int, default=50)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
@@ -304,13 +321,13 @@ def main() -> int:
     device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     model = load_model(args.ckpt, device)
     floors = load_floors(args.data, args.split)[: args.floors]
-    sampler = RoomProgramSampler(load_floors(args.data, "train"), seed=args.seed)
+    sampler = RoomProgramSampler(load_floors(args.data, "train"), seed=args.seed, complete=not args.any_program)
     programs = [fl if args.program == "real" else sampler.sample(fl["area_m2"], len(fl["rooms"])) for fl in floors]
     rows = []
     for i in range(0, len(programs), args.batch):
         chunk = programs[i:i + args.batch]
         for fl, p, layout in zip(floors[i:i + args.batch], chunk,
-                                 generate(model, chunk, args.steps, args.guidance, args.seed + i, device)):
+                                 generate(model, chunk, args.steps, args.guidance, args.seed + i, device, args.eta)):
             m = evaluate_layout(layout, fl["area_m2"], len(fl["rooms"]))
             m.update({"plan": fl["plan"], "floor": fl["floor"], "target_area": fl["area_m2"],
                       "n_target": len(fl["rooms"]), "groups": [GROUPS[r["group"]] for r in p["rooms"]]})
@@ -328,7 +345,7 @@ def main() -> int:
     if args.program == "real" and args.split == "train":  # gate G3 (plan C11): only for floors it had to memorize
         s["g3_pass"] = bool(s["reproduction_iou_mean"] >= G3_MIN_IOU and s["raw_invalid_polygons_pct"] < G3_MAX_INVALID_PCT)
     s |= {"ckpt": str(args.ckpt), "program": args.program, "steps": args.steps,
-                           "guidance": args.guidance, "split": args.split}
+                           "guidance": args.guidance, "eta": args.eta, "complete_programs": not args.any_program, "split": args.split}
     (args.out / "summary.json").write_text(json.dumps(s, indent=2))
     print(json.dumps(s, indent=2))
     return 0

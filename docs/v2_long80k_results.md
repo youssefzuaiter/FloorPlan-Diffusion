@@ -56,3 +56,26 @@ model does alone; v1's reader merges rooms that touch or overlap, which lowers i
 - Room lists are borrowed from similar training homes, so some requests get odd ones (for example no kitchen).
 - Raw room count (92.8 %) and first-try repaired room count (98.1 %) miss the plan's 99 % target.
 - The 432 floors exclude 61 of v1's 493 validation floors that the v2 data rules dropped.
+
+# Sampling changes (23 Dec 2026), and the target for walls and doors
+
+**Now the default in `src/v2/sample.py`, no retraining:** fresh noise at every drawing step (eta = 1), and room lists for 5+ rooms borrowed
+only from training floors that have a kitchen, a bath and a bedroom. Same acceptance rule, all 432 validation floors, first try:
+
+| | Seed 9000 | Seed 13000 | Mean |
+|---|---|---|---|
+| Before | 66.9 % | 68.1 % | 67.5 % [64.1, 70.8] |
+| After | 81.5 % | 84.3 % | 82.9 % [80.3, 85.4] |
+
+The two changes were picked from four tried on seed 5000 (baseline 71.8, eta 1 77.3, full room lists 73.6, guidance 2 63.4 %) and then
+confirmed on the new seeds above. The final code scored 84.3 % on a further seed (21000).
+**Copying after the change (5+ rooms):** highest similarity 0.796 (before 0.976), none >= 0.8 (before 18, of which 15 were plans of mostly
+untyped rooms); median 0.480 (before 0.476).
+
+## Registered before measuring finished plans with walls and doors
+A plan is **finished** if it is `accepted` (unchanged rule) AND, after walls, doors and an entrance are added: every requested room still
+exists, the interior area (walls excluded) is within 2 % of the request, and every room can be reached from the entrance through doors.
+A separate block of only garage, storage or utility rooms may have its own outside door instead.
+**Target: at least 75 % finished on the first try**, all 432 validation floors, sampled programs, seed 21000. Reported, not decisive: the
+same builder on real validation floors, v1's validator, and rooms reached only through a bedroom, bath or closet (45 % of real training
+homes have such a room, so this cannot be a rule).
