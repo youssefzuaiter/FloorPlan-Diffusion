@@ -3,6 +3,7 @@
 import numpy as np
 import torch
 
+from src.v2.data import GROUPS
 from src.v2.dataset import COORD_SCALE, FloorDataset, encode, load_floors, symmetry
 from src.v2.model import CornerDenoiser, ModelConfig
 from src.v2.train import diffusion_loss, make_scheduler
@@ -132,3 +133,11 @@ def test_every_validation_request_gets_a_room_program():
         prog = sampler.sample(f["area_m2"], len(f["rooms"]))
         assert len(prog["rooms"]) == len(f["rooms"])
         assert np.isclose(sum(r["area_m2"] for r in prog["rooms"]), f["area_m2"])
+
+
+def test_bigger_homes_get_a_kitchen_bath_and_bedroom():
+    sampler = RoomProgramSampler(load_floors(split="train"), seed=0)
+    need = {GROUPS.index(g) for g in ("kitchen", "bath", "bedroom")}
+    for f in load_floors(split="val"):
+        if len(f["rooms"]) >= 5:
+            assert need <= {r["group"] for r in sampler.sample(f["area_m2"], len(f["rooms"]))["rooms"]}
