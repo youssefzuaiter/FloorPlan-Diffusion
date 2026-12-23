@@ -46,6 +46,22 @@ def test_a_second_bathroom_may_be_inside_a_bedroom_and_small_homes_need_no_hall(
     assert off_hall(["living", "bedroom", "bath"], 0, {1: 0, 2: 0}) == []
 
 
+def test_in_a_small_home_the_bathroom_does_not_open_only_from_the_kitchen():
+    four = ["living", "kitchen", "bedroom", "bath"]
+    assert off_hall(four, 0, {1: 0, 2: 0, 3: 1}) == [3] and off_hall(four, 0, {1: 0, 2: 1, 3: 0}) == [2]
+    assert off_hall(four, 0, {1: 0, 2: 0, 3: 0}) == []
+    # living room - kitchen and closet - and the bathroom only touches the kitchen: closet and bathroom swap names
+    plan = build_plan([rect(0, 2.5, 4, 3), rect(0, 0, 4.5, 2.5), rect(4, 2.5, 1.5, 3), rect(4.5, 0, 1.5, 2.5)], g("living", "kitchen", "closet", "bath"), 27.0)
+    assert plan["complete"] and [GROUPS[x] for x in plan["groups"]] == ["living", "kitchen", "bath", "closet"]
+
+
+def test_small_homes_are_judged_by_the_size_of_small_homes():
+    four, wide = ["living", "bedroom", "kitchen", "bath"], [3.0] * 4
+    assert odd_sizes(four, [10, 6.5, 3.5, 2.5], wide) == []            # 5.6 m2 per room: usual for such a small home
+    assert odd_sizes(four, [30, 6.5, 3.5, 2.5], wide) == [1, 2]        # the same bedroom and kitchen in a 42 m2 home
+    assert odd_sizes(four, [8, 6.5, 3.5, 2.5], wide) == [0]
+
+
 def test_a_bedroom_door_goes_to_the_hall_when_it_touches_both_hall_and_living_room():
     links = [(0, 1), (0, 3), (1, 3), (0, 2), (0, 4), (3, 5)]
     root, _, prev, _ = front_door(range(6), neighbours(range(6), links, HOME), {0, 1}, HOME)
@@ -95,7 +111,7 @@ def test_every_room_list_has_a_hall_and_no_unnamed_room():
     for f in load_floors(split="val"):
         groups = [r["group"] for r in sampler.sample(f["area_m2"], len(f["rooms"]))["rooms"]]
         assert g("other")[0] not in groups
-        assert len(groups) < 5 or need <= set(groups)
+        assert len(groups) < 5 or need <= set(groups) | (set(g("bedroom")) if f["area_m2"] / len(groups) < 6.5 else set())
 
 
 def test_halls_toilets_and_saunas_get_their_own_names():
@@ -103,8 +119,8 @@ def test_halls_toilets_and_saunas_get_their_own_names():
     plan = {"entrances": [{"room": 1}], "rooms": [rect_(8), rect_(3), rect_(5), rect_(1.5), rect_(4), rect_(20)],
             "doors": [{"rooms": (0, 2)}, {"rooms": (0, 3)}, {"rooms": (2, 4)}, {"rooms": (0, 1)}, {"rooms": (0, 5)}]}
     assert room_names(groups, plan, ["Entry", "DraughtLobby", "Bath", "Bath", "Sauna", "LivingRoom"]) == \
-        ["Hallway", "Entrance hall", "Bathroom", "Toilet", "Sauna", "Living room"]
-    assert room_names(g("living")) == ["Studio"]
+        ["Hallway", "Entrance hall", "Bathroom", "Toilet", "Sauna", "Studio room"]
+    assert room_names(g("living")) == ["Studio"] and room_names(g("living", "bath")) == ["Studio room", "Bathroom"]
 
 
 def rect_(area):

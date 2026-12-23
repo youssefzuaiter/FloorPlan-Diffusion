@@ -32,8 +32,8 @@ def room_names(groups: list[int], plan: dict | None = None, types: list[str] | N
     hallways. With the room types: a second bathroom can be a sauna, a second living room an office, and so on."""
     kind = [GROUPS[g] for g in groups]
     name = [LABEL[k] for k in kind]
-    if len(groups) == 1 and kind == ["living"]:
-        name = ["Studio"]
+    if "bedroom" not in kind and kind.count("living") == 1:  # people sleep in the living room
+        name[kind.index("living")] = "Studio" if len(kind) == 1 else "Studio room"
     if plan and kind.count("entry") > 1:
         first = {e["room"] for e in plan["entrances"]}
         name = [("Entrance hall" if i in first else "Hallway") if k == "entry" else n for i, (k, n) in enumerate(zip(kind, name))]

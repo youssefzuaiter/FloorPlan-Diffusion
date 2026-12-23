@@ -14,7 +14,8 @@ from src.v2.dataset import load_floors
 from src.v2.routes import HALL_ROOMS
 
 PARTS = sorted(Path("outputs/v2/door_stats").glob("part*.json"))
-NEED = {"kitchen", "bath", "bedroom", "living", "entry"}
+NEED = {"kitchen", "bath", "living", "entry"}  # and a bedroom, except in small homes, where people sleep in the living room
+STUDIO_MAX = 8.0  # m2 per room
 
 
 def named(rooms: list[dict], doors: Counter) -> list[str]:
@@ -35,7 +36,8 @@ for p, part in enumerate(PARTS):  # the same order as scripts/v2_door_stats.py
             near[j].add(i)
         name = named(fl["rooms"], Counter({i: len(v) for i, v in near.items()}))
         halls = {i for i, n in enumerate(name) if n == "entry"}
-        if len(name) >= HALL_ROOMS and NEED <= set(name) and any(r["type"] == "Bath" for r in fl["rooms"]) \
+        if len(name) >= HALL_ROOMS and NEED <= set(name) \
+                and ("bedroom" in name or fl["area_m2"] / len(name) < STUDIO_MAX) and any(r["type"] == "Bath" for r in fl["rooms"]) \
                 and any(len(near[i]) >= 3 for i in halls) and all(near[i] & halls for i, n in enumerate(name) if n == "bedroom"):
             out[f"{fl['plan']}|{fl['floor']}"] = [GROUPS.index(n) for n in name]
 Path("src/v2/hub_homes.json").write_text(json.dumps(out, separators=(",", ":")))

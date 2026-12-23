@@ -29,12 +29,13 @@ from shapely.validation import make_valid
 from src.v2.data import GROUPS, MAX_CORNERS, MIN_ROOM_M2
 from src.v2.dataset import COORD_SCALE, encode, load_floors
 from src.v2.model import CornerDenoiser, ModelConfig
-from src.v2.routes import HALL_ROOMS, odd_sizes
+from src.v2.routes import HALL_ROOMS, SMALL_HOME, odd_sizes
 
 
 # ----------------------------------------------------------------------------------------- room program
 # Names for homes too small for a hall, largest room first. One room is a studio.
 SMALL_HOMES = {1: ("living",), 2: ("living", "bath"), 3: ("living", "kitchen", "bath"), 4: ("living", "bedroom", "kitchen", "bath")}
+STUDIO_4 = ("living", "kitchen", "bath", "closet")  # four rooms, but too small for a separate bedroom
 
 
 class RoomProgramSampler:
@@ -42,7 +43,8 @@ class RoomProgramSampler:
 
     `hall=True`: homes of HALL_ROOMS or more rooms only borrow from training homes built around a hall, in which every room
     has a name (src/v2/hub_homes.json); smaller homes get the names of SMALL_HOMES by size. Lists in which a room would be
-    too small, or a hall too large, are passed over. `hall=False` borrows from every floor and keeps untyped rooms.
+    too small, or a hall too large, are passed over. Homes with four or more rooms get a bedroom, unless they have less than
+    SMALL_HOME m2 per room. `hall=False` borrows from every floor and keeps untyped rooms.
     """
 
     def __init__(self, train_floors: list[dict], seed: int = 0, hall: bool = True):
@@ -57,7 +59,10 @@ class RoomProgramSampler:
                 fl = fl | {"rooms": [r | {"group": g} for r, g in zip(fl["rooms"], groups, strict=True)]}
             elif hall:
                 big = sorted(fl["rooms"], key=lambda r: -r["area_m2"])
-                fl = fl | {"rooms": [r | {"group": GROUPS.index(g), "type": "Undefined"} for r, g in zip(big, SMALL_HOMES[n], strict=True)]}
+                called = lambda names: fl | {"rooms": [r | {"group": GROUPS.index(g), "type": "Undefined"} for r, g in zip(big, names, strict=True)]}
+                if n == 4:
+                    self.by_n.setdefault(n, []).append(called(STUDIO_4))
+                fl = called(SMALL_HOMES[n])
             self.by_n.setdefault(n, []).append(fl)
         self.rng = np.random.default_rng(seed)
 
@@ -67,6 +72,8 @@ class RoomProgramSampler:
         if size is None or n < 1:
             raise ValueError(f"cannot plan {n} rooms: training floors have 1 to {max(self.by_n)}")
         pool = self.by_n[size]
+        if self.hall and n >= 4 and area / n >= SMALL_HOME:
+            pool = [f for f in pool if any(GROUPS[r["group"]] == "bedroom" for r in f["rooms"])]
         near = np.argsort(np.abs(np.log([f["area_m2"] for f in pool]) - math.log(area)))
         lists = []
         for i in near:
