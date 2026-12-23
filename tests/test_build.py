@@ -1,0 +1,93 @@
+"""Finished plans: walls, doors and entrances (src/v2/build.py)."""
+
+import numpy as np
+import pytest
+from shapely.geometry import MultiPolygon, Polygon
+from shapely.ops import unary_union
+
+from src.v2.build import WALL_IN, build_plan, snap_rooms
+from src.v2.data import GROUPS
+from src.v2.dataset import load_floors
+
+
+def rect(x, y, w, h):
+    return np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], float)
+
+
+def g(*names):
+    return [GROUPS.index(n) for n in names]
+
+
+def pieces(plan):
+    """Separate walkable areas: rooms and doors joined where they touch."""
+    free = unary_union([r for r in plan["rooms"]] + [d["box"].buffer(0.002, join_style="mitre") for d in plan["doors"]])
+    return len(free.geoms) if isinstance(free, MultiPolygon) else 1
+
+
+def test_a_gap_becomes_one_wall_with_a_door_and_the_area_is_exact():
+    plan = build_plan([rect(0, 0, 4, 4), rect(4.15, 0, 3, 4)], g("living", "bedroom"), 28.0)
+    assert plan["ok"], plan["why"]
+    assert plan["area_m2"] == pytest.approx(28.0, rel=0.005)
+    a, b = plan["rooms"]
+    assert a.distance(b) == pytest.approx(WALL_IN, abs=0.003)
+    assert [d["rooms"] for d in plan["doors"]] == [(0, 1)] and plan["entrances"][0]["room"] == 0
+
+
+def test_wall_thickness_does_not_scale_with_the_area():
+    rooms = [rect(0, 0, 4, 4), rect(4, 0, 3, 4)]
+    for area in (14.0, 112.0):
+        a, b = build_plan(rooms, g("living", "bedroom"), area)["rooms"]
+        assert a.distance(b) == pytest.approx(WALL_IN, abs=0.003)
+
+
+def test_a_separate_bedroom_is_rejected_but_a_separate_garage_gets_its_own_door():
+    rooms = [rect(0, 0, 5, 5), rect(9, 0, 4, 5)]
+    bad = build_plan(rooms, g("living", "bedroom"), 45.0)
+    assert not bad["ok"] and bad["why"] == "room not reachable" and bad["unreached"] == [1]
+    good = build_plan(rooms, g("living", "garage"), 45.0)
+    assert good["ok"] and sorted(e["room"] for e in good["entrances"]) == [0, 1]
+
+
+def test_rooms_joined_by_a_wall_too_short_for_a_door_are_rejected():
+    assert build_plan([rect(0, 0, 4, 4), rect(4, 3.5, 4, 4)], g("living", "bedroom"), 32.0)["why"] == "room not reachable"
+
+
+def test_the_hall_is_used_instead_of_walking_through_a_bedroom():
+    # bedroom and hall both touch the kitchen; the entrance is in the hall
+    plan = build_plan([rect(0, 0, 4, 2), rect(0, 2, 2, 3), rect(2, 2, 2, 5), rect(0, 5, 2, 2)],
+                      g("entry", "bedroom", "kitchen", "bath"), 28.0)
+    assert plan["ok"] and 2 not in plan["through_private"]
+
+
+def test_real_homes_rooms_doors_and_walls_never_overlap():
+    checked = 0
+    for f in load_floors(split="val")[:60]:
+        plan = build_plan([r["corners"] for r in f["rooms"]], [r["group"] for r in f["rooms"]], f["area_m2"])
+        if not plan["ok"]:
+            continue
+        checked += 1
+        rooms = unary_union(plan["rooms"])
+        assert rooms.area == pytest.approx(sum(r.area for r in plan["rooms"]), abs=1e-6)
+        assert plan["walls"].intersection(rooms).area < 1e-6
+        for d in plan["doors"]:  # a door only cuts the wall between its own two rooms
+            assert d["box"].intersection(rooms).area < 1e-4
+            assert all(plan["rooms"][i].distance(d["box"]) < 0.003 for i in d["rooms"])
+        assert pieces(plan) == len(plan["entrances"])
+    assert checked > 40
+
+
+def test_no_door_onto_a_part_of_a_room_that_vanishes_inside_the_walls():
+    # the bath is L-shaped with a 10 cm wide arm: only the arm touches the bedroom, and walls swallow it
+    bath = np.array([[4, 0], [7, 0], [7, 3], [4.1, 3], [4.1, 6], [4, 6]], float)
+    cells = [rect(0, 3, 4, 3), rect(0, 0, 4, 3), bath]
+    plan = build_plan(cells, g("bedroom", "living", "bath"), 33.0)
+    assert (0, 2) not in [d["rooms"] for d in plan["doors"]]
+    assert not plan["ok"] or pieces(plan) == 1
+
+
+def test_walls_stay_straight_when_neighbouring_edges_move_differently():
+    # the first room's right side is two edges in a row; only the upper one faces a neighbour and moves towards it
+    a = np.array([[0, 0], [4, 0], [4.05, 2], [4, 4], [0, 4]], float)
+    for c in snap_rooms([Polygon(a), Polygon(rect(4.35, 2, 3, 2))]):
+        xy = np.array(c.exterior.coords)
+        assert np.all(np.min(np.abs(np.diff(xy, axis=0)), axis=1) < 1e-9)
