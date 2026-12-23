@@ -121,7 +121,7 @@ Everything below describes version 1, which is unchanged.
 
 ![Application: request 80 m², 4 rooms](docs/app_screenshot.jpg)
 
-**Live demo:** https://9e82a54ec0fb24a5f4.gradio.live (temporary Gradio link created on 10 Dec 2026; it runs on the author's laptop, so it works only while the app is running and expires within a week. To run your own copy, see [How to Run](#how-to-run).)
+**Demo:** the temporary online demo from 10 December 2026 has expired. To run the app on your own computer, see [How to Run](#how-to-run).
 
 
 ## Problem
@@ -130,7 +130,7 @@ Early floor-plan design is slow to explore by hand. This project asks whether a 
 
 ## Approach
 
-- **Data:** [CubiCasa5K](https://zenodo.org/record/2613548) (5,000 plans → 6,089 floors after parsing; 81 floors skipped). Each floor is rasterized from its SVG annotation at 10 cm per pixel into a 256×256×3 mask (walls, rooms, doors/openings). Official plan-level split: **5,092 train / 493 validation / 504 test** floors, split by building so that no building appears in two splits (leakage audit in `docs/leakage_audit_2026-11-29.md`).
+- **Data:** [CubiCasa5K](https://zenodo.org/record/2613548) (5,000 plans → 6,089 floors after parsing; 81 floors skipped). Each floor is rasterized from its SVG annotation at 10 cm per pixel into a 256×256×3 mask (walls, rooms, doors/openings). Official plan-level split: **5,092 train / 493 validation / 504 test** floors, split by plan number. Seven held-out floors (4 validation, 3 test) still have an identical copy in the training split under another plan number; they were kept and are reported in `docs/leakage_audit_2026-11-29.md`.
 - **Conditioning:** area and room count are normalized and embedded as tokens by a constraint encoder; they enter the U-Net through **cross-attention**. Constraints are dropped 10 % of the time in training, which enables **classifier-free guidance**.
 - **Model:** Hugging Face Diffusers U-Net, **61.6 M parameters**, DDPM noise objective.
 - **Training:** 50,000 steps, batch 16, AdamW, FP16 mixed precision, gradient checkpointing, EMA weights, seed 0, on a free Google Colab T4 (about 36–39 GPU-hours). Resumable from checkpoints every 1,000 steps.
