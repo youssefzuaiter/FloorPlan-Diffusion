@@ -3,9 +3,10 @@
 import numpy as np
 import torch
 
-from src.v2.dataset import FloorDataset, encode, load_floors, symmetry
+from src.v2.dataset import COORD_SCALE, FloorDataset, encode, load_floors, symmetry
 from src.v2.model import CornerDenoiser, ModelConfig
-from src.v2.sample import RoomProgramSampler, evaluate_layout, generate, reproduction_iou
+from src.v2.train import diffusion_loss, make_scheduler
+from src.v2.sample import X0_RANGE, RoomProgramSampler, evaluate_layout, generate, reproduction_iou
 
 
 def test_real_floors_are_accepted():
@@ -69,3 +70,42 @@ def test_reproduction_iou():
     assert np.isclose(reproduction_iou(a, a), 1.0)
     assert np.isclose(reproduction_iou([_rect(2), _rect(6)], a), 1 / 3)       # shifted by half a room
     assert reproduction_iou([a[1], a[0]], a) < 0.01                           # right shapes, wrong rooms
+
+
+def test_all_real_corners_fit_the_sampler_range():
+    assert max(np.abs(np.array(r["corners"])).max() for f in load_floors() for r in f["rooms"]) / COORD_SCALE <= X0_RANGE
+
+
+def test_untrained_model_stays_on_the_canvas():
+    torch.manual_seed(0)
+    model = CornerDenoiser(ModelConfig(dim=32, layers=2, heads=2)).eval()
+    torch.nn.init.normal_(model.out.weight)
+    out = generate(model, load_floors(split="val")[:3], steps=10, seed=0)
+    assert max(np.abs(r).max() for fl in out for r in fl) <= X0_RANGE * COORD_SCALE + 1e-3
+
+
+def test_padding_does_not_change_a_floor():
+    """A floor gives the same prediction alone and in a batch with a much bigger floor."""
+    torch.manual_seed(0)
+    model = CornerDenoiser(ModelConfig(dim=32, layers=2, heads=2)).eval()
+    torch.nn.init.normal_(model.out.weight)
+    floors = sorted(load_floors(split="val"), key=lambda f: len(f["rooms"]))
+    items = [encode(floors[5]), encode(floors[-1])]
+    b = {k: torch.stack([i[k] for i in items]) for k in items[0]}
+    x, t = torch.randn_like(b["corners"]) * b["valid"][..., None], torch.tensor([500, 500])
+    both, alone = model(x, t, b), model(x[:1], t[:1], {k: v[:1] for k, v in b.items()})
+    assert torch.allclose(both[0], alone[0], atol=1e-5)
+
+
+def test_validation_is_repeatable_and_leaves_training_noise_alone():
+    model = CornerDenoiser(ModelConfig(dim=32, layers=2, heads=2)).eval()
+    b = {k: v[None] for k, v in encode(load_floors(split="val")[0]).items()}
+    val = lambda: diffusion_loss(model, make_scheduler(), b, "cpu", 0.0, torch.Generator().manual_seed(0)).item()
+    torch.manual_seed(5)
+    expected = [torch.rand(1).item() for _ in range(3)]
+    torch.manual_seed(5)
+    got, losses = [], []
+    for _ in range(3):
+        losses.append(val())
+        got.append(torch.rand(1).item())
+    assert got == expected and len(set(losses)) == 1
