@@ -38,7 +38,7 @@ print(f"tries on average {np.minimum(t, 8).mean():.2f}; failed (rooms, m2): {[(r
 good, valid, err = [], [], []
 for r in rows:
     if r["tries"]:
-        plan = build_plan(r["polygons_m"], [GROUPS.index(g) for g in r["groups"]], r["target_area"])
+        plan = build_plan(r["polygons_m"], [GROUPS.index(g) for g in r["asked"]], r["target_area"])
         s = score(plan)
         good.append(plan["complete"] and s["one_space"] and s["v1_rooms"] == r["n_target"])
         valid.append(s["v1_valid_doors"])
