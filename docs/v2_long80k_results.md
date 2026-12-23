@@ -146,3 +146,19 @@ A plan is **complete** if it is sensible AND every living room and bedroom has a
 57.4 % on the first try (without the window rule 58.3 / 60.4 / 58.3 %); real validation floors 80.3 %.
 
 **Target: at least 95 % of the 432 validation requests get a complete plan within 8 tries**, new seeds 70000 and 170000.
+
+## Result of the final rule: target met, 97.5 % [95.5, 98.6] within 8 tries
+
+| Within k tries | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Complete plan delivered (432 requests) | **61.8 %** | 81.5 | 88.9 | 92.8 | 94.7 | 96.1 | 97.5 | **97.5** |
+
+Up to 18 rooms, the app's limit (425 requests): 62.8 % on the first try, 98.8 % [97.3, 99.5] within 8. By rooms within 8: 1-8 rooms 100 %,
+9-11 98.8 %, 12-14 97.1 %, 15-18 87.0 % (20 of 23), 19+ 1 of 7. Average 1.87 tries.
+All 421 delivered plans pass the independent check (one connected space, and v1's reader finds the requested room count).
+**Known weak point:** 1.7 % of delivered plans have a hall narrower than 70 cm. There is no rule for that yet.
+
+# App (`app_v2.py`)
+`python app_v2.py`, then http://127.0.0.1:7861. Area (25-190 m2) and rooms (1-18) in; drawing with room names, areas, doors and windows, 3D
+model, checks and downloads (.png, .glb) out. The same seed gives the same plan. When no plan passes in 8 tries the page says so instead of
+showing a weaker one. Requests that are rare in the data get a note. v1's `app.py` is unchanged.
