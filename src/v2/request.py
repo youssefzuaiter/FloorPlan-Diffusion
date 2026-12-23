@@ -10,8 +10,8 @@ MAX_TRIES = 8
 
 def fulfil(model, requests: list[tuple[float, int]], sampler: RoomProgramSampler, max_tries: int = MAX_TRIES,
            seed: int = 0, device: str = "cpu", batch: int = 54, on_try=None) -> list[dict]:
-    """One result per (area_m2, rooms): the first plan that passes every rule (accepted shapes, finished, sensible, and a
-    window in every living room and bedroom), and the try it came from. on_try(t) is called before try t (from 1).
+    """One result per (area_m2, rooms): the first plan that passes every rule (accepted shapes, finished, sensible, a
+    window in every living room and bedroom, and a clear 70 cm path to every main room and bath), and the try it came from. on_try(t) is called before try t (from 1).
 
     `tries` is None and `plan` is None when no plan passed within max_tries; nothing weaker is returned silently."""
     out = [{"area": a, "rooms": n, "tries": None, "plan": None} for a, n in requests]

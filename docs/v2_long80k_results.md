@@ -162,3 +162,10 @@ All 421 delivered plans pass the independent check (one connected space, and v1'
 `python app_v2.py`, then http://127.0.0.1:7861. Area (25-190 m2) and rooms (1-18) in; drawing with room names, areas, doors and windows, 3D
 model, checks and downloads (.png, .glb) out. The same seed gives the same plan. When no plan passes in 8 tries the page says so instead of
 showing a weaker one. Requests that are rare in the data get a note. v1's `app.py` is unchanged.
+
+# Walking path (registered 23 Dec 2026, before measuring)
+Correction: "1.7 % of plans have a hall narrower than 70 cm" above only counted halls that are narrow everywhere. Counting pinch points,
+8.8 / 11.6 / 10.5 % of complete plans on the three building seeds have no clear 70 cm path to some main room or bath; real homes 1.7 %.
+**New rule, part of "complete":** a clear path of 0.70 m leads from an entrance to every living room, kitchen, dining room, hall, bedroom and
+bath, and each of these rooms is itself at least 0.70 m wide somewhere (`tight_rooms` in `src/v2/build.py`).
+**Check on validation:** at least 95 % of the 432 requests get a complete plan within 8 tries, new seeds 80000 and 180000.

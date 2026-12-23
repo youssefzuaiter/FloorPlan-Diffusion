@@ -20,10 +20,11 @@ ap.add_argument("--out", type=Path, required=True)
 ap.add_argument("--seed", type=int, required=True)
 ap.add_argument("--tries", type=int, default=16)
 ap.add_argument("--part", default="0/1")
+ap.add_argument("--split", choices=("val", "test"), default="val")
 a = ap.parse_args()
 part, of = map(int, a.part.split("/"))
 device = "mps" if torch.backends.mps.is_available() else "cpu"
-val = load_floors(split="val")
+val = load_floors(split=a.split)
 ids = list(range(len(val)))[part::of]
 seed = a.seed + 100_000 * part
 res = fulfil(load_model(a.ckpt, device), [(val[i]["area_m2"], len(val[i]["rooms"])) for i in ids],
