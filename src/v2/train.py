@@ -75,18 +75,29 @@ def save_ckpt(path: Path, state: dict) -> None:
     os.replace(tmp, path)
 
 
-def diffusion_loss(model, sched, batch, device, cond_drop: float) -> torch.Tensor:
+def diffusion_loss(model, sched, batch, device, cond_drop: float, gen: torch.Generator | None = None) -> torch.Tensor:
+    """gen: a CPU generator for repeatable validation noise. It leaves the global random state, which drives training,
+    alone: reseeding that at every evaluation would make training replay the same noise and batches."""
     x0 = batch["corners"].to(device)
     valid = batch["valid"].to(device)
     b = {k: v.to(device) for k, v in batch.items()}
-    noise = torch.randn_like(x0)
-    t = torch.randint(0, sched.config.num_train_timesteps, (x0.shape[0],), device=device)
+    if gen is None:
+        noise = torch.randn_like(x0)
+        t = torch.randint(0, sched.config.num_train_timesteps, (x0.shape[0],), device=device)
+    else:
+        noise = torch.randn(x0.shape, generator=gen).to(device)
+        t = torch.randint(0, sched.config.num_train_timesteps, (x0.shape[0],), generator=gen).to(device)
     xt = sched.add_noise(x0, noise, t)
     xt = torch.where(valid[..., None], xt, torch.zeros_like(xt))
-    drop = torch.rand(x0.shape[0], device=device) < cond_drop
+    drop = torch.rand(x0.shape[0], device=device) < cond_drop if cond_drop > 0 else None
     pred = model(xt, t, b, drop)
     err = ((pred - noise) ** 2).sum(-1)
     return (err * valid).sum() / valid.sum()
+
+
+def ema_decay(step: int, target: float) -> float:
+    """Averaging window that grows with training: a fixed 0.999 leaves early weights in the average of short runs."""
+    return min(target, (1 + step) / (10 + step))
 
 
 @torch.no_grad()
@@ -123,7 +134,7 @@ def main() -> int:
 
     train_ds = FloorDataset("train", args.data, augment=args.overfit == 0, seed=args.seed)
     if args.overfit:
-        train_ds = Subset(train_ds, range(args.overfit))
+        train_ds = Subset(train_ds, list(range(args.overfit)) * max(1, args.batch // args.overfit))  # fill the batch
     val_ds = FloorDataset("val", args.data) if not args.overfit else train_ds
     val_fixed = Subset(val_ds, range(min(256, len(val_ds))))
     loader = DataLoader(train_ds, batch_size=args.batch, shuffle=True, drop_last=len(train_ds) >= args.batch,
@@ -147,7 +158,9 @@ def main() -> int:
         st = torch.load(latest, map_location=device, weights_only=False)
         model.load_state_dict(st["model"]); ema.load_state_dict(st["ema"]); opt.load_state_dict(st["opt"])
         scaler.load_state_dict(st["scaler"]); step = st["step"]
-        torch.set_rng_state(st["rng_cpu"])
+        torch.manual_seed(args.seed + step)  # new noise and augmentation after a resume, not a replay of the start
+        if not args.overfit:
+            train_ds.rng = np.random.default_rng(args.seed + step)
         print(f"resumed at step {step}", flush=True)
     else:
         (run / "run.json").write_text(json.dumps({
@@ -159,7 +172,7 @@ def main() -> int:
 
     def checkpoint():
         state = {"model": model.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(),
-                 "scaler": scaler.state_dict(), "step": step, "config": cfg.to_dict(), "rng_cpu": torch.get_rng_state()}
+                 "scaler": scaler.state_dict(), "step": step, "config": cfg.to_dict()}
         save_ckpt(run / f"step_{step:06d}.pt", {"ema": state["ema"], "config": state["config"], "step": step})
         save_ckpt(latest, state)
 
@@ -179,7 +192,7 @@ def main() -> int:
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             scaler.step(opt)
             scaler.update()
-            ema_update(ema, model, args.ema if step > args.warmup else 0.0)
+            ema_update(ema, model, ema_decay(step, args.ema))
             running.append(loss.item())
             step += 1
 
@@ -189,8 +202,7 @@ def main() -> int:
                 vl = []
                 with torch.no_grad():
                     for vb in val_loader:
-                        torch.manual_seed(int(torch.randint(0, 2**31, (1,), generator=g)))
-                        vl.append(diffusion_loss(ema, sched, vb, device, 0.0).item())
+                        vl.append(diffusion_loss(ema, sched, vb, device, 0.0, g).item())
                 rec = {"step": step, "train_loss": float(np.mean(running)), "val_loss": float(np.mean(vl)),
                        "lr": lr_at(step), "sec": round(time.monotonic() - t0, 1)}
                 running = []

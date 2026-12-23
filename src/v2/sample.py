@@ -62,6 +62,11 @@ def load_model(ckpt: Path, device: str) -> CornerDenoiser:
     return model
 
 
+# The predicted clean corners are limited to the canvas at every step. Without it the first step (t = 999) multiplies
+# any error by about 20,000 and rooms end up kilometres away. The largest real coordinate is 0.979 (all 5,233 floors).
+X0_RANGE = 1.0
+
+
 @torch.no_grad()
 def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.0, seed: int = 0,
              device: str = "cpu") -> list[list[np.ndarray]]:
@@ -70,7 +75,7 @@ def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.
     b = {k: torch.stack([x[k] for x in batch]).to(device) for k in batch[0]}
     valid = b["valid"]
     sched = DDIMScheduler(num_train_timesteps=1000, beta_schedule="squaredcos_cap_v2", prediction_type="epsilon",
-                          clip_sample=False, timestep_spacing="trailing")
+                          clip_sample=True, clip_sample_range=X0_RANGE, timestep_spacing="trailing")
     sched.set_timesteps(steps)
     g = torch.Generator(device="cpu").manual_seed(seed)
     x = torch.randn(b["corners"].shape, generator=g).to(device) * valid[..., None]

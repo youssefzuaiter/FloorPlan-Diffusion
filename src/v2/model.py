@@ -112,6 +112,13 @@ class CornerDenoiser(nn.Module):
                 drop_cond: torch.Tensor | None = None) -> torch.Tensor:
         """x: (B, T, 2) noisy corners; t: (B,) timesteps; drop_cond: (B,) bool, True = use null area conditions."""
         cfg = self.cfg
+        # Most of the R*K slots are padding: move the real corners to the front and drop the rest. Room and corner
+        # identity come from embeddings, not from the position, so the result is the same and much faster.
+        full_shape, valid = x.shape, b["valid"]
+        n = int(valid.sum(1).max())
+        keep = torch.argsort((~valid).int(), dim=1, stable=True)[:, :n]
+        x = x.gather(1, keep[..., None].expand(-1, -1, 2))
+        b = {k: v.gather(1, keep) if v.dim() == 2 else v for k, v in b.items()}
         ra = self.room_area(b["room_area"])
         ta = self.total_area(b["total_area"])[:, None]
         if drop_cond is not None:
@@ -125,7 +132,8 @@ class CornerDenoiser(nn.Module):
         for i, blk in enumerate(self.blocks):
             use_within = cfg.within_room_layers == "alternate" and i % 2 == 1
             h = blk(h, temb, within if use_within else glob)
-        return self.out(self.out_norm(h))
+        out = self.out(self.out_norm(h)) * b["valid"][..., None]
+        return out.new_zeros(full_shape).scatter(1, keep[..., None].expand(-1, -1, 2), out)
 
 
 def count_params(model: nn.Module) -> int:
