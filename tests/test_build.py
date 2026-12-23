@@ -96,8 +96,11 @@ def test_walls_stay_straight_when_neighbouring_edges_move_differently():
 def test_a_kitchen_behind_the_bathroom_is_not_sensible_unless_another_entrance_fixes_it():
     # hall - bath - kitchen in a row: from the hall, the kitchen is only reached through the bath
     row = [rect(0, 0, 3, 3), rect(3, 0, 3, 3), rect(6, 0, 3, 3)]
-    plan = build_plan(row, g("entry", "bath", "kitchen"), 27.0)
+    plan = build_plan(row, g("entry", "bath", "kitchen"), 27.0, rename=False)
     assert plan["ok"] and not plan["sensible"]
+    # the program solves it by itself: the hall moves to the middle
+    plan = build_plan(row, g("entry", "bath", "kitchen"), 27.0)
+    assert plan["sensible"] and plan["groups"] == g("bath", "entry", "kitchen")
     # same rooms, but hall and kitchen touch: sensible
     plan = build_plan([row[0], row[2], row[1]], g("entry", "bath", "kitchen"), 27.0)
     assert plan["ok"] and plan["sensible"]
@@ -119,6 +122,9 @@ def test_a_request_is_redrawn_until_a_plan_passes_and_failure_is_reported(monkey
     assert (a["tries"], b["tries"]) == (2, 1) and len(a["plan"]["rooms"]) == 3
     monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [apart])
     bad = R.fulfil(None, [(36.0, 3)], Lists(), max_tries=3)[0]
+    # three at a time: the second one passes, and it counts as the second try
+    monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [apart, good, good][:len(programs)])
+    assert R.fulfil(None, [(36.0, 3)], Lists(), max_tries=6, ahead=3)[0]["tries"] == 2
     assert bad["tries"] is None and bad["plan"] is None
 
 
@@ -136,7 +142,7 @@ def test_windows_go_on_outside_walls_and_stay_clear_of_the_entrance():
 
 def test_a_bedroom_without_an_outside_wall_is_not_complete():
     ring = [rect(0, 0, 9, 3), rect(0, 6, 9, 3), rect(0, 3, 3, 3), rect(6, 3, 3, 3), rect(3, 3, 3, 3)]
-    plan = build_plan(ring, g("living", "kitchen", "entry", "bath", "bedroom"), 81.0)
+    plan = build_plan(ring, g("living", "kitchen", "entry", "bath", "bedroom"), 81.0, rename=False)
     assert plan["sensible"] and plan["dark"] == [4] and not plan["complete"]
 
 

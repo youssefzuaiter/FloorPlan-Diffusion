@@ -210,3 +210,83 @@ accepted shapes 78.8 % (real test floors 94.9 %).
 similarity to the nearest training home 0.502, 99th percentile 0.802, highest 0.870.
 **Limits:** "complete" means the plan passes these written rules. No architect has judged the plans, and the rules do not cover building
 regulations. The builder draws walls, doors and windows; the neural network draws the room shapes.
+
+# Hallway layouts (after the final test; registered 23 Dec 2026, before measuring)
+The owner looked at the plans and found layouts that no rule caught: bedrooms reached through the living room, bathrooms through a closet, and
+rooms called only "Room". Measured on homes with 5 or more rooms:
+
+| | Delivered validation plans, final-test version (373) | Real training homes (3,718) |
+|---|---|---|
+| Some bedroom only reached through a living room, kitchen or dining room (or worse) | 48.8 % | 11.9 % |
+| A bathroom only reached through a closet, storage, utility room or another bathroom | 8.0 % | 9.0 % |
+| Has a room called only "Room" | 69.7 % | 86.9 % |
+
+**The final test result above stays as it is: it describes commit `f63adeb`.** The test split is used up, so this change is measured on validation only.
+
+**What changes (same weights, no training):**
+- Room lists come only from the 959 training homes built around a hall (`src/v2/hub_homes.json`); untyped rooms get a name by size and doors.
+- Rooms may swap names until the routes make sense (`name_rooms` in `src/v2/routes.py`); the mix of rooms stays the same.
+- A hall may be extended by a strip 1.10 m wide to a room, or to the outside wall, that it does not reach (`hall_extensions` in `src/v2/build.py`).
+- Up to 16 automatic tries instead of 8.
+
+**New rules, added to all earlier ones.** With 5 or more rooms: the front door leads into a hall and all halls are joined; every bedroom, the living room
+and a bathroom open from a hall; further bathrooms open from a hall, a bedroom or another bathroom; kitchen and dining room open from a hall, the
+living room or each other; no hall takes more than 25 % of the home. In every home: no main room is behind a closet, storage room or garage; only a
+closet or bathroom is behind a bedroom; living room, bedrooms, kitchen, dining room and main bathroom have at least a usual size (about the 5th
+percentile of training homes); the building is in one piece.
+
+Built on two sets of single drawings (seeds 7000 and 8000): about a third pass on the first try.
+**Target: at least 95 % of the 425 validation requests with up to 18 rooms (the app's limit) get such a plan within 16 tries**, new seeds 120000 and
+220000. Reported next to it: first try, within 8, all 432 requests, and by number of rooms.
+
+**Result (23 Dec 2026, seeds 120000 and 220000): target missed.** 386 of 425 requests with up to 18 rooms got a plan within 16 tries: **90.8 %**
+[87.7, 93.2]. First try 33.6 % [29.3, 38.3], within 8 tries 82.1 % [78.2, 85.5]. All 432 requests: 33.3 % first try, 90.0 % within 16.
+
+| Rooms | First try | Within 16 |
+|---|---|---|
+| 1-3 | 20 of 26 | 26 of 26 |
+| 4-5 | 28 of 79 | 62 of 79 |
+| 6-8 | 67 of 177 | 170 of 177 |
+| 9-11 | 23 of 85 | 77 of 85 |
+| 12-14 | 4 of 35 | 32 of 35 |
+| 15-18 | 1 of 23 | 19 of 23 |
+
+The delivered plans do what was asked: counted from the drawn doors, 0 of 389 have a bedroom without a door to a hall (5 or more rooms) or a
+bathroom that only opens from a closet, storage or utility room, and none has a room called only "Room".
+
+**Why it was missed.** With at least 6.5 m² per room, 93 to 100 % of the requests succeeded; below that, only 44 of 73 did. The minimum room sizes were wrong
+for small homes: only about 23 % of the real training homes with less than 6.5 m² per room would pass them. Large homes (12 to 18 rooms) fail mostly
+because of the shapes the model draws (about 4 in 10), which only more drawings can fix.
+
+## Second version of the hallway layouts (registered 23 Dec 2026, before measuring)
+- Minimum room sizes below 8 m² per room follow real homes of that kind (5th percentile of the 691 training homes below 6.5 m² per room).
+- Homes below 6.5 m² per room may have no separate bedroom; their living room is then called "Studio room". Hall homes to borrow from: 1,075.
+- New rule for homes with fewer than 5 rooms: bedrooms and a bathroom open from the living room or a hall, not only from the kitchen.
+- Up to 32 tries instead of 16. The app draws 8 plans at a time, which takes about 1.5 s, so this costs little waiting time.
+
+Checked during development on the hard requests only (seeds 15000 and 16000, before the bathroom rule for small homes): 68 of 73 small homes and 46 of 58 large homes within 16 tries.
+**Target: at least 95 % of the 425 validation requests with up to 18 rooms within 32 tries**, new seeds 130000 and 230000. This is the second attempt
+at the same target, on the same 425 requests, after changing the rules because of the first attempt; read the result with that in mind.
+
+**Result (23 Dec 2026, seeds 130000 and 230000): target met.** 421 of 425 requests with up to 18 rooms got a plan within 32 tries: **99.1 %**
+[97.6, 99.6]. First try 33.2 % [28.9, 37.8], within 8 tries 88.9 % [85.6, 91.6]. All 432 requests: 33.1 % first try, 98.6 % within 32.
+
+| Rooms | First try | Within 8 | Within 32 |
+|---|---|---|---|
+| 1-3 | 22 of 26 | 26 of 26 | 26 of 26 |
+| 4-5 | 32 of 79 | 74 of 79 | 79 of 79 |
+| 6-8 | 61 of 177 | 169 of 177 | 177 of 177 |
+| 9-11 | 19 of 85 | 68 of 85 | 83 of 85 |
+| 12-14 | 5 of 35 | 27 of 35 | 35 of 35 |
+| 15-18 | 2 of 23 | 14 of 23 | 21 of 23 |
+| 19+ (not offered in the app) | 2 of 7 | 3 of 7 | 5 of 7 |
+
+- Counted from the drawn doors, 0 of the 426 delivered plans have a bedroom without a door to a hall (5 or more rooms) or a bathroom that only opens
+  from a closet, storage or utility room, and none has a room called only "Room".
+- **One defect found by the independent check:** version 1's reader counted 10 rooms instead of 9 in one plan. A 0.7 m² corner of the hall was joined
+  to the rest only by a gap of a few millimetres. A rule was added (`pinched` in `src/v2/build.py`): no room may be split by a neck narrower than 0.5 m.
+  Two more delivered halls break it. Counting all three as failures gives **418 of 425, 98.4 %**. The program now redraws such plans; this was not measured again.
+- Copying (5 or more rooms, 380 plans): overlap with the closest training home, same rooms in the same place: median 0.500, highest 0.807. Real validation
+  homes: median 0.539.
+- Time on the M-series laptop, 8 plans at a time: median 2.0 s, longest 6.1 s in 21 requests from 45 to 170 m².
+- This version has no test-split result. It was developed on the validation requests, so expect somewhat lower numbers on new homes.

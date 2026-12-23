@@ -71,7 +71,7 @@ def test_page_shows_a_plan_or_says_clearly_that_none_was_found(plan, tmp_path, m
             return r | {"tries": 2, "plan": plan, "groups": G} if self.found else r
 
     good = app_v2.make(Fake(), 54, 4, 7)
-    assert "passed on try 2" in good["checks"] and "4 of 4" in good["checks"] and "unusual" not in good["checks"] and len(good["files"]) == 2
+    assert "passed on try 2" in good["checks"] and "4 of 4" in good["checks"] and "unusual" not in good["checks"] and "from a hall" not in good["checks"] and len(good["files"]) == 2
     assert "unusual" in app_v2.make(Fake(), 100, 4, 7)["checks"]
     Fake.found = False
     bad = app_v2.make(Fake(), 54, 4, None)

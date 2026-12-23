@@ -29,27 +29,41 @@ from shapely.validation import make_valid
 from src.v2.data import GROUPS, MAX_CORNERS, MIN_ROOM_M2
 from src.v2.dataset import COORD_SCALE, encode, load_floors
 from src.v2.model import CornerDenoiser, ModelConfig
+from src.v2.routes import HALL_ROOMS, SMALL_HOME, odd_sizes
 
 
 # ----------------------------------------------------------------------------------------- room program
-COMPLETE_GROUPS = ("kitchen", "bath", "bedroom")
-MIN_ROOMS_COMPLETE = 5
+# Names for homes too small for a hall, largest room first. One room is a studio.
+SMALL_HOMES = {1: ("living",), 2: ("living", "bath"), 3: ("living", "kitchen", "bath"), 4: ("living", "bedroom", "kitchen", "bath")}
+STUDIO_4 = ("living", "kitchen", "bath", "closet")  # four rooms, but too small for a separate bedroom
 
 
 class RoomProgramSampler:
     """P(types, area fractions, corner counts | A, N) from real training floors (nearest log area, same N).
 
-    Requests with MIN_ROOMS_COMPLETE or more rooms only borrow from floors that have every group in COMPLETE_GROUPS:
-    a quarter of such training floors have no labelled kitchen, mostly because rooms are untyped in the data.
+    `hall=True`: homes of HALL_ROOMS or more rooms only borrow from training homes built around a hall, in which every room
+    has a name (src/v2/hub_homes.json); smaller homes get the names of SMALL_HOMES by size. Lists in which a room would be
+    too small, or a hall too large, are passed over. Homes with four or more rooms get a bedroom, unless they have less than
+    SMALL_HOME m2 per room. `hall=False` borrows from every floor and keeps untyped rooms.
     """
 
-    def __init__(self, train_floors: list[dict], seed: int = 0, complete: bool = True):
+    def __init__(self, train_floors: list[dict], seed: int = 0, hall: bool = True):
         self.by_n: dict[int, list[dict]] = {}
-        need = {GROUPS.index(g) for g in COMPLETE_GROUPS}
+        self.hall = hall
+        hubs = json.loads((Path(__file__).parent / "hub_homes.json").read_text()) if hall else {}
         for fl in train_floors:
-            if complete and len(fl["rooms"]) >= MIN_ROOMS_COMPLETE and not need <= {r["group"] for r in fl["rooms"]}:
-                continue
-            self.by_n.setdefault(len(fl["rooms"]), []).append(fl)
+            n = len(fl["rooms"])
+            if hall and n >= HALL_ROOMS:
+                if (groups := hubs.get(f"{fl['plan']}|{fl['floor']}")) is None:
+                    continue
+                fl = fl | {"rooms": [r | {"group": g} for r, g in zip(fl["rooms"], groups, strict=True)]}
+            elif hall:
+                big = sorted(fl["rooms"], key=lambda r: -r["area_m2"])
+                called = lambda names: fl | {"rooms": [r | {"group": GROUPS.index(g), "type": "Undefined"} for r, g in zip(big, names, strict=True)]}
+                if n == 4:
+                    self.by_n.setdefault(n, []).append(called(STUDIO_4))
+                fl = called(SMALL_HOMES[n])
+            self.by_n.setdefault(n, []).append(fl)
         self.rng = np.random.default_rng(seed)
 
     def sample(self, area: float, n: int, k: int = 5) -> dict:
@@ -58,13 +72,24 @@ class RoomProgramSampler:
         if size is None or n < 1:
             raise ValueError(f"cannot plan {n} rooms: training floors have 1 to {max(self.by_n)}")
         pool = self.by_n[size]
-        d = np.abs(np.log([f["area_m2"] for f in pool]) - math.log(area))
-        donor = pool[int(self.rng.choice(np.argsort(d)[:k]))]
-        donor_rooms = sorted(donor["rooms"], key=lambda r: -r["area_m2"])[:n] if size > n else donor["rooms"]
-        total = sum(r["area_m2"] for r in donor_rooms)
-        rooms = [{"group": r["group"], "type": r["type"], "area_m2": r["area_m2"] * area / total,
-                  "corners": [[0.0, 0.0]] * len(r["corners"])} for r in donor_rooms]
-        return {"area_m2": area, "rooms": rooms, "donor": donor["plan"] + "/" + donor["floor"]}
+        if self.hall and n >= 4 and area / n >= SMALL_HOME:
+            pool = [f for f in pool if any(GROUPS[r["group"]] == "bedroom" for r in f["rooms"])]
+        near = np.argsort(np.abs(np.log([f["area_m2"] for f in pool]) - math.log(area)))
+        lists = []
+        for i in near:
+            rooms = sorted(pool[i]["rooms"], key=lambda r: -r["area_m2"])[:n] if size > n else pool[i]["rooms"]
+            scale = area / sum(r["area_m2"] for r in rooms)
+            sizes = [r["area_m2"] * scale for r in rooms]
+            if not self.hall or not odd_sizes([GROUPS[r["group"]] for r in rooms], sizes, [math.inf] * n):
+                lists.append((pool[i], rooms, sizes))
+            if len(lists) == k:
+                break
+        if not lists:  # no list fits this request well: use the nearest one, and let the checks decide
+            rooms = pool[near[0]]["rooms"][:n]
+            lists = [(pool[near[0]], rooms, [r["area_m2"] * area / sum(q["area_m2"] for q in rooms) for r in rooms])]
+        donor, rooms, sizes = lists[int(self.rng.integers(len(lists)))]
+        return {"area_m2": area, "donor": donor["plan"] + "/" + donor["floor"],
+                "rooms": [{"group": r["group"], "type": r["type"], "area_m2": a, "corners": [[0.0, 0.0]] * len(r["corners"])} for r, a in zip(rooms, sizes)]}
 
 
 # ----------------------------------------------------------------------------------------- sampling
@@ -321,7 +346,7 @@ def main() -> int:
     device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     model = load_model(args.ckpt, device)
     floors = load_floors(args.data, args.split)[: args.floors]
-    sampler = RoomProgramSampler(load_floors(args.data, "train"), seed=args.seed, complete=not args.any_program)
+    sampler = RoomProgramSampler(load_floors(args.data, "train"), seed=args.seed, hall=not args.any_program)
     programs = [fl if args.program == "real" else sampler.sample(fl["area_m2"], len(fl["rooms"])) for fl in floors]
     rows = []
     for i in range(0, len(programs), args.batch):
@@ -345,7 +370,7 @@ def main() -> int:
     if args.program == "real" and args.split == "train":  # gate G3 (plan C11): only for floors it had to memorize
         s["g3_pass"] = bool(s["reproduction_iou_mean"] >= G3_MIN_IOU and s["raw_invalid_polygons_pct"] < G3_MAX_INVALID_PCT)
     s |= {"ckpt": str(args.ckpt), "program": args.program, "steps": args.steps,
-                           "guidance": args.guidance, "eta": args.eta, "complete_programs": not args.any_program, "split": args.split}
+                           "guidance": args.guidance, "eta": args.eta, "hall_programs": not args.any_program, "split": args.split}
     (args.out / "summary.json").write_text(json.dumps(s, indent=2))
     print(json.dumps(s, indent=2))
     return 0

@@ -19,12 +19,43 @@ WALL, INK, GLASS, ENTRY = "#2f3136", "#26282c", "#6db7e8", "#d6453d"
 SIZE, OVER, MARGIN = 1000, 2, 0.9  # long side in pixels, supersampling, metres around the plan
 
 
-def room_names(groups: list[int]) -> list[str]:
-    """'Bedroom 1', 'Bedroom 2', ... when a type occurs more than once."""
-    total, seen, out = Counter(groups), Counter(), []
-    for g in groups:
-        seen[g] += 1
-        out.append(LABEL[GROUPS[g]] + (f" {seen[g]}" if total[g] > 1 else ""))
+TOILET, TOILET_M2 = "Toilet", 2.0
+# Rooms of a home that have a more exact name in the data. The first room of each kind always keeps the plain name.
+EXACT = {"living": {"Office": "Office", "Library": "Library", "Den": "Family room", "RecreationRoom": "Family room", "ExerciseRoom": "Gym"},
+         "bath": {"Sauna": "Sauna"}, "closet": {"DressingRoom": "Walk-in closet"}, "utility": {"TechnicalRoom": "Technical room"}}
+
+
+def room_names(groups: list[int], plan: dict | None = None, types: list[str] | None = None) -> list[str]:
+    """What each room is called: 'Bedroom 1', 'Bedroom 2', ... when a name occurs more than once.
+
+    With the plan: the hall behind the front door is the 'Entrance hall' when there is more than one, and the others are
+    hallways. With the room types: a second bathroom can be a sauna, a second living room an office, and so on."""
+    kind = [GROUPS[g] for g in groups]
+    name = [LABEL[k] for k in kind]
+    if "bedroom" not in kind and kind.count("living") == 1:  # people sleep in the living room
+        name[kind.index("living")] = "Studio" if len(kind) == 1 else "Studio room"
+    if plan and kind.count("entry") > 1:
+        first = {e["room"] for e in plan["entrances"]}
+        name = [("Entrance hall" if i in first else "Hallway") if k == "entry" else n for i, (k, n) in enumerate(zip(kind, name))]
+    if plan and kind.count("bath") > 1:
+        name = [TOILET if n == "Bathroom" and r is not None and r.area < TOILET_M2 else n for n, r in zip(name, plan["rooms"])]
+    if plan and types:
+        near: dict[int, set[str]] = {}
+        for d in plan["doors"]:
+            for a, b in (d["rooms"], d["rooms"][::-1]):
+                near.setdefault(a, set()).add(kind[b])
+        for k, exact in EXACT.items():
+            rooms = [i for i in range(len(kind)) if kind[i] == k]
+            special = sorted(exact[t] for t, g in zip(types, kind) if g == k and t in exact)
+            if k in ("living", "bath"):  # the one off the hall, and then the largest, is the main one; the rest may be special
+                rooms.sort(key=lambda i: ("entry" in near.get(i, ()), plan["rooms"][i].area))
+                rooms = rooms[:-1]
+            for i, n in zip(rooms, special):
+                name[i] = n
+    total, seen, out = Counter(name), Counter(), []
+    for n in name:
+        seen[n] += 1
+        out.append(n + (f" {seen[n]}" if total[n] > 1 else ""))
     return out
 
 
@@ -121,7 +152,7 @@ def draw_plan(plan: dict, groups: list[int]) -> Image.Image:
         d.line(px([hinge, wide]), fill=color, width=line)
 
     busy = unary_union(swings)
-    for r, name in zip(plan["rooms"], room_names(groups)):
+    for r, name in zip(plan["rooms"], plan.get("names") or room_names(groups, plan)):
         if found := _place_label(r, busy, name, s):
             label, c = found
             x, y = px([c.x, c.y])[0]
