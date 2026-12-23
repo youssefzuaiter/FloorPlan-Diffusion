@@ -5,7 +5,7 @@ import torch
 
 from src.v2.dataset import FloorDataset, encode, load_floors, symmetry
 from src.v2.model import CornerDenoiser, ModelConfig
-from src.v2.sample import RoomProgramSampler, evaluate_layout, generate
+from src.v2.sample import RoomProgramSampler, evaluate_layout, generate, reproduction_iou
 
 
 def test_real_floors_are_accepted():
@@ -45,3 +45,27 @@ def test_same_seed_same_layout():
 def test_dataset_shapes():
     item = FloorDataset("val")[0]
     assert item["corners"].shape == (512, 2) and item["valid"].sum() > 0
+
+
+def _rect(x, w=4.0, h=4.0):
+    return np.array([[x, 0], [x + w, 0], [x + w, h], [x, h]], float)
+
+
+def test_overlap_counts_as_a_correction():
+    assert evaluate_layout([_rect(0), _rect(4)], 32.0, 2)["accepted"]
+    assert evaluate_layout([_rect(0), _rect(3.8)], 32.0, 2)["accepted"]       # 2.5 % overlap: small, allowed
+    m = evaluate_layout([_rect(0), _rect(3.2)], 32.0, 2)                      # 10 % overlap
+    assert np.isclose(m["overlap_m2"], 3.2) and not m["accepted"]
+
+
+def test_self_crossing_room_counts_as_a_correction():
+    bowtie = np.array([[4, 0], [8, 4], [8, 0], [4, 4]], float)
+    m = evaluate_layout([_rect(0), bowtie], 32.0, 2)
+    assert m["repair_change_m2"] > 0 and not m["accepted"]
+
+
+def test_reproduction_iou():
+    a = [_rect(0), _rect(4)]
+    assert np.isclose(reproduction_iou(a, a), 1.0)
+    assert np.isclose(reproduction_iou([_rect(2), _rect(6)], a), 1 / 3)       # shifted by half a room
+    assert reproduction_iou([a[1], a[0]], a) < 0.01                           # right shapes, wrong rooms
