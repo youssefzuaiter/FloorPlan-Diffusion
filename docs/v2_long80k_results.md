@@ -169,3 +169,8 @@ Correction: "1.7 % of plans have a hall narrower than 70 cm" above only counted 
 **New rule, part of "complete":** a clear path of 0.70 m leads from an entrance to every living room, kitchen, dining room, hall, bedroom and
 bath, and each of these rooms is itself at least 0.70 m wide somewhere (`tight_rooms` in `src/v2/build.py`).
 **Check on validation:** at least 95 % of the 432 requests get a complete plan within 8 tries, new seeds 80000 and 180000.
+Result: met, but narrowly: **95.1 % [92.7, 96.8] within 8 tries, 45.1 % on the first** (up to 18 rooms: 96.2 / 45.9 %).
+
+**Builder change afterwards:** doors used to go 5 cm from a corner; now the place with 70 cm of free floor on both sides comes first. On the
+three building seeds complete plans rise from 51.4 / 52.5 / 50.5 % to 53.9 / 56.0 / 55.1 % on the first try (real homes 77.5 to 78.5 %); no
+other rule changed. Confirmed on new validation seeds 90000 and 190000 before the test split is opened.
