@@ -160,7 +160,7 @@ All 421 delivered plans pass the independent check (one connected space, and v1'
 
 # App (`app_v2.py`)
 `python app_v2.py`, then http://127.0.0.1:7861. Area (25-190 m2) and rooms (1-18) in; drawing with room names, areas, doors and windows, 3D
-model, checks and downloads (.png, .glb) out. The same seed gives the same plan. When no plan passes in 8 tries the page says so instead of
+model, checks (including the walking path) and downloads (.png, .glb) out. The same seed gives the same plan. When no plan passes in 8 tries the page says so instead of
 showing a weaker one. Requests that are rare in the data get a note. v1's `app.py` is unchanged.
 
 # Walking path (registered 23 Dec 2026, before measuring)
@@ -183,3 +183,30 @@ used for training, for any choice, or for any measurement of v2 before. They giv
 - Reported next to it: first try; up to 18 rooms (the app's limit); by number of rooms; one plain drawing per floor (seed 110000) for the raw
   room count and area before any repair; the real test floors through the same builder and rules.
 - Run once. Whatever comes out is the result, and the rules do not change afterwards.
+
+## Final test result: target met, 97.1 % [95.0, 98.3] within 8 tries
+
+| Within k tries (410 test requests) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Complete plan delivered | **51.5 %** | 74.6 | 84.9 | 89.8 | 93.7 | 95.9 | 96.8 | **97.1** |
+
+| | First try | Within 8 tries |
+|---|---|---|
+| All 410 requests | 51.5 % [46.6, 56.3] | **97.1 % [95.0, 98.3]** |
+| Up to 18 rooms, the app's limit (404) | 52.2 % [47.4, 57.1] | **98.0 % [96.1, 99.0]** |
+| 1-3 rooms (12) | 83.3 % | 100 % |
+| 4-5 rooms (72) | 69.4 % | 100 % |
+| 6-8 rooms (157) | 58.0 % | 99.4 % |
+| 9-11 rooms (103) | 42.7 % | 99.0 % |
+| 12-14 rooms (36) | 38.9 % | 97.2 % |
+| 15-18 rooms (24) | 8.3 % | 79.2 % |
+| 19+ rooms (6) | 0 % | 33.3 % |
+
+Validation with the same frozen code: 97.0 % and 56.7 %. 2.13 tries per request on average. Real test floors through the same builder and
+rules: 79.0 %.
+**One plain drawing, before any repair (410):** exact room count 95.4 %, median area error 1.7 %. After repair 98.8 % and within 0.1 %;
+accepted shapes 78.8 % (real test floors 94.9 %).
+**Delivered plans (398):** all pass the independent check; largest area error 0.03 %; v1 VALID with doors 91.2 %. Copying (5+ rooms): median
+similarity to the nearest training home 0.502, 99th percentile 0.802, highest 0.870.
+**Limits:** "complete" means the plan passes these written rules. No architect has judged the plans, and the rules do not cover building
+regulations. The builder draws walls, doors and windows; the neural network draws the room shapes.
