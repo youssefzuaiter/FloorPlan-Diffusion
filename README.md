@@ -8,7 +8,7 @@ There are two versions: **[version 2](#version-2-finished-floor-plans-that-pass-
 
 Version 1 drew pixels, and its room count was almost never right. Version 2 is a new model that draws **the rooms themselves** as shapes with corners. A builder then adds walls, doors, windows and an entrance, and every plan is checked before it is shown. You choose the area and the rooms, press one button and compare up to four plans. Each plan can be downloaded as a picture, a 3D model, a CAD drawing or a Blender file.
 
-![Version 2 app: 80 m², 8 rooms](docs/app_v2_screenshot.jpg)
+![Version 2 app: 80 m² with 2 bedrooms, four plans to choose from](docs/app_v2_screenshot.jpg)
 
 ### Choose the rooms, compare plans, open them in AutoCAD and Blender (latest version)
 
@@ -249,7 +249,7 @@ src/utils/              room/door reader (topology), validator, 3D mesh generato
 src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model, CAD and Blender files
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  186 pytest tests
+tests/                  189 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 

@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 import trimesh
-from shapely.geometry import box
+from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
 import app_v2
@@ -82,3 +82,25 @@ def test_page_shows_the_plans_or_says_clearly_that_none_was_found(plan, tmp_path
     Fake.found = 0
     bad = app_v2.make(Fake(), 54, 4, None)
     assert bad["plans"] == [] and "No plan passed" in bad["text"]
+
+
+def test_an_uploaded_outline_sets_the_area_and_its_picture_shows_the_shape():
+    outer = Polygon([(-5, -4), (5, -4), (5, 1), (2, 1), (2, 4), (-5, 4)])
+    asked = []
+
+    class Fake:
+        device = "cpu"
+
+        def usual_area(self, rooms):
+            return None
+
+        def plans(self, area, rooms, seed, on_try, outer=None):
+            asked.append((round(area), outer.area))
+            return []
+
+    assert "change the rooms" in app_v2.make(Fake(), 80, 4, 1, outer=outer)["text"]
+    assert asked == [(60, 71.0)]  # not the 80 m² of the slider
+    picture, text = app_v2.outline_card(outer, ["A note."])
+    assert "10.00 × 8.00 m" in text and "60 m²" in text and "A note." in text
+    w, h = picture.size
+    assert picture.getpixel((w // 2, h // 2)) != (255, 255, 255) and picture.getpixel((w - 5, h - 5)) == (255, 255, 255)

@@ -199,13 +199,13 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
 
         def take(file):
             if not file:
-                return None, gr.update(value=None, visible=False), "No drawing: the plans get the area you choose.", gr.update(interactive=True)
+                return None, gr.update(value=None, visible=False), "No drawing: the plans get the area you choose.", gr.update(visible=True)
             try:
                 outer, notes = read_outline(Path(file))
             except OutlineError as e:
-                return None, gr.update(value=None, visible=False), f"**Not used:** {e}", gr.update(interactive=True)
+                return None, gr.update(value=None, visible=False), f"**Not used:** {e}", gr.update(visible=True)
             picture, text = outline_card(outer, notes)
-            return ring(outer).tolist(), gr.update(value=picture, visible=True), text, gr.update(interactive=False)
+            return ring(outer).tolist(), gr.update(value=picture, visible=True), text, gr.update(visible=False)
 
         def run(area_m2, how, n_beds, n_baths, n_closets, n_storage, more, room_count, seed_value, corners, progress=gr.Progress()):
             wish = {"bedroom": int(n_beds), "bath": int(n_baths), "closet": int(n_closets), "storage": int(n_storage)} | {EXTRAS[x]: 1 for x in more}

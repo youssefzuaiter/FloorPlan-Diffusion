@@ -330,7 +330,7 @@ Development runs on 100 made-up wishes (seed 1): 91 within 32 tries before the s
 | Outline corners placed next to the room corners (all homes) | 1,500 | 0.00 m |
 | The same (homes up to 7 rooms) | 300 | 0.01 m |
 | Summary of the outline added to every corner (up to 7 rooms) | 300 / 1,500 | 0.05 / 0.14 m |
-| Summary and an attention step of its own (up to 7 rooms) | 1,000 | 0.21 m |
+| Summary and an attention step of its own (up to 7 rooms) | 1,000 | 0.20 m |
 
 The first design was dropped: with it, 11 of 48 homes got a plan within 8 tries with the outline shown and 10 of 48 with it hidden. The old model gets 6 of 48.
 The last design is now `OutlineInput` in `src/v2/model.py`.
