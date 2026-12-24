@@ -75,7 +75,8 @@ def save_ckpt(path: Path, state: dict) -> None:
     os.replace(tmp, path)
 
 
-def diffusion_loss(model, sched, batch, device, cond_drop: float, gen: torch.Generator | None = None) -> torch.Tensor:
+def diffusion_loss(model, sched, batch, device, cond_drop: float, gen: torch.Generator | None = None,
+                   outline_drop: float = 0.0) -> torch.Tensor:
     """gen: a CPU generator for repeatable validation noise. It leaves the global random state, which drives training,
     alone: reseeding that at every evaluation would make training replay the same noise and batches."""
     x0 = batch["corners"].to(device)
@@ -90,6 +91,8 @@ def diffusion_loss(model, sched, batch, device, cond_drop: float, gen: torch.Gen
     xt = sched.add_noise(x0, noise, t)
     xt = torch.where(valid[..., None], xt, torch.zeros_like(xt))
     drop = torch.rand(x0.shape[0], device=device) < cond_drop if cond_drop > 0 else None
+    if outline_drop > 0:  # some homes are drawn without their outline, so the model can still do both
+        b["outline_valid"] = b["outline_valid"] & (torch.rand(x0.shape[0], device=device) >= outline_drop)[:, None]
     pred = model(xt, t, b, drop)
     err = ((pred - noise) ** 2).sum(-1)
     return (err * valid).sum() / valid.sum()
@@ -122,6 +125,9 @@ def main() -> int:
     ap.add_argument("--layers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--outline", action="store_true", help="give the model the building's outline (src/v2/outline.py)")
+    ap.add_argument("--outline_drop", type=float, default=0.2, help="share of homes drawn without their outline")
+    ap.add_argument("--init", type=Path, help="start from the weights of this checkpoint; new parts start fresh")
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
@@ -132,19 +138,23 @@ def main() -> int:
     log = run / "log.jsonl"
     repair_log(log)
 
-    train_ds = FloorDataset("train", args.data, augment=args.overfit == 0, seed=args.seed)
+    train_ds = FloorDataset("train", args.data, augment=args.overfit == 0, seed=args.seed, outlines=args.outline)
     if args.overfit:
         train_ds = Subset(train_ds, list(range(args.overfit)) * max(1, args.batch // args.overfit))  # fill the batch
-    val_ds = FloorDataset("val", args.data) if not args.overfit else train_ds
+    val_ds = FloorDataset("val", args.data, outlines=args.outline) if not args.overfit else train_ds
     val_fixed = Subset(val_ds, range(min(256, len(val_ds))))
     loader = DataLoader(train_ds, batch_size=args.batch, shuffle=True, drop_last=len(train_ds) >= args.batch,
                         num_workers=args.workers, persistent_workers=args.workers > 0)
     val_loader = DataLoader(val_fixed, batch_size=args.batch)
 
-    cfg = ModelConfig(dim=args.dim, layers=args.layers, heads=max(1, args.dim // 32))
+    cfg = ModelConfig(dim=args.dim, layers=args.layers, heads=max(1, args.dim // 32), outline=args.outline)
     if args.overfit:
         cfg.cond_drop = 0.0
     model = CornerDenoiser(cfg).to(device)
+    if args.init:
+        start = model.load_state_dict(torch.load(args.init, map_location=device, weights_only=False)["ema"], strict=False)
+        if start.unexpected_keys or any(not k.startswith("outline_in") for k in start.missing_keys):
+            raise ValueError(f"{args.init} is a different model: {start}")
     ema = copy.deepcopy(model).eval()
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     lr_at = lambda s: args.lr * min(1.0, (s + 1) / args.warmup) * 0.5 * (1 + np.cos(np.pi * min(1.0, s / args.steps)))
@@ -185,7 +195,7 @@ def main() -> int:
                 g["lr"] = lr_at(step)
             model.train()
             with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-                loss = diffusion_loss(model, sched, batch, device, cfg.cond_drop)
+                loss = diffusion_loss(model, sched, batch, device, cfg.cond_drop, outline_drop=args.outline_drop if args.outline and not args.overfit else 0.0)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)

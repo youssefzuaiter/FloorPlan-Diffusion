@@ -31,6 +31,7 @@ def test_dxf_has_every_room_door_and_window_at_real_size(plan, tmp_path):
     assert sum(r.area for r in rooms) / 1e6 == pytest.approx(plan["area_m2"], abs=0.01) and len(rooms) == 4
     blocks = Counter(e.dxf.name for e in msp.query("INSERT"))
     assert blocks == {"DOOR": len(plan["doors"]), "FRONT DOOR": len(plan["entrances"]), "WINDOW": len(plan["windows"])}
+    assert all(Polygon(e.get_points("xy")).is_valid for e in msp.query('LWPOLYLINE[layer=="WALLS"]'))  # no line left across a door
     x0, y0, x1, y1 = plan["outer"].bounds
     wall = bbox.extents(msp.query('LWPOLYLINE[layer=="WALLS"]'))
     assert np.allclose([wall.size.x, wall.size.y], [1000 * (x1 - x0), 1000 * (y1 - y0)], atol=0.5)

@@ -25,6 +25,7 @@ from src.v2.data import GROUPS
 from src.v2.draw import _swing, room_names
 from src.v2.mesh import CEILING_HEIGHT_M, FLOOR, OPENING_HEIGHT_M, SILL_M, _pane
 
+THIN = 0.002  # rounding can leave a wall of almost no width across a door opening
 LAYERS = {"WALLS": 7, "WALL FILL": 252, "DOORS": 30, "WINDOWS": 5, "ROOMS": 8, "ROOM NAMES": 3, "DIMENSIONS": 1}  # AutoCAD colour numbers
 CAD_PROGRAMS = ("AutoCAD", "DraftSight", "BricsCAD", "QCAD", "LibreCAD", "FreeCAD")
 
@@ -36,7 +37,8 @@ def plan_shapes(plan: dict, groups: list[int]) -> dict:
     rings = lambda g: [[at(r.coords)[:-1].tolist() for r in (p.exterior, *p.interiors)] for p in getattr(g, "geoms", [g]) if p.area > 1e-6]
     openings = plan["doors"] + plan["entrances"]
     windows = [w["box"] for w in plan["windows"]]
-    walls = shapely.simplify(plan["outer"].difference(unary_union(plan["rooms"] + windows + [o["box"] for o in openings])), 0)
+    walls = plan["outer"].difference(unary_union(plan["rooms"] + windows + [o["box"] for o in openings]))
+    walls = shapely.simplify(walls.buffer(-THIN, join_style="mitre").buffer(THIN, join_style="mitre"), 0)
     doors = []
     for o in openings:
         b = o["box"].bounds

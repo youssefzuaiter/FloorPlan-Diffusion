@@ -30,6 +30,7 @@ class ModelConfig:
     max_rooms: int = MAX_ROOMS
     max_corners: int = MAX_CORNERS
     within_room_layers: str = "alternate"  # "alternate": every other layer attends only within its room
+    outline: bool = False  # the model can be given the building's outline
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -53,6 +54,15 @@ class FourierScalar(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         a = x[..., None] * self.freqs
         return self.mlp(torch.cat([x[..., None], torch.sin(a), torch.cos(a)], dim=-1))
+
+
+WAVES = 6
+
+
+def waves(x: torch.Tensor) -> torch.Tensor:
+    """Coordinates in about [-1, 1] -> themselves and their sines and cosines, from the whole canvas down to 0.8 m."""
+    a = x[..., None] * math.pi * 2.0 ** torch.arange(WAVES, device=x.device, dtype=torch.float32)
+    return torch.cat([x[..., None], torch.sin(a), torch.cos(a)], dim=-1).flatten(-2)
 
 
 class Block(nn.Module):
@@ -90,6 +100,8 @@ class CornerDenoiser(nn.Module):
         self.null_total_area = nn.Parameter(torch.zeros(d))
         self.time = nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, d))
         self.blocks = nn.ModuleList(Block(cfg) for _ in range(cfg.layers))
+        if cfg.outline:  # one token per outline wall: where it starts and where it ends
+            self.outline_in = nn.Sequential(nn.Linear(4 * (2 * WAVES + 1), d), nn.SiLU(), nn.Linear(d, d))
         self.out_norm = nn.LayerNorm(d)
         self.out = nn.Linear(d, 2)
         nn.init.zeros_(self.out.weight)
@@ -112,6 +124,8 @@ class CornerDenoiser(nn.Module):
                 drop_cond: torch.Tensor | None = None) -> torch.Tensor:
         """x: (B, T, 2) noisy corners; t: (B,) timesteps; drop_cond: (B,) bool, True = use null area conditions."""
         cfg = self.cfg
+        outline, on = b.get("outline"), b.get("outline_valid")
+        b = {k: v for k, v in b.items() if not k.startswith("outline")}
         # Most of the R*K slots are padding: move the real corners to the front and drop the rest. Room and corner
         # identity come from embeddings, not from the position, so the result is the same and much faster.
         full_shape, valid = x.shape, b["valid"]
@@ -128,11 +142,21 @@ class CornerDenoiser(nn.Module):
         h = (self.inp(x) + self.room_emb(b["room_idx"]) + self.corner_emb(b["corner_idx"])
              + self.ncorner_emb(b["n_corners"]) + self.group_emb(b["group"]) + ra + ta)
         temb = self.time(sinusoidal(t, cfg.dim))
+        if cfg.outline and on is not None and bool(on.any()):
+            m = int(on.sum(1).max())
+            start, on = outline[:, :m], on[:, :m]
+            last = on.sum(1, keepdim=True) - 1
+            j = torch.arange(m, device=x.device)[None].expand(on.shape)
+            end = start.gather(1, torch.where(j < last, j + 1, 0)[..., None].expand(-1, -1, 2))
+            h = torch.cat([h, self.outline_in(waves(torch.cat([start, end], dim=-1))) * on[..., None]], dim=1)
+            # in the within-room layers the outline counts as a room of its own
+            b = {"valid": torch.cat([b["valid"], on], dim=1),
+                 "room_idx": torch.cat([b["room_idx"], torch.full_like(j, -1)], dim=1)}
         glob, within = self._masks(b)
         for i, blk in enumerate(self.blocks):
             use_within = cfg.within_room_layers == "alternate" and i % 2 == 1
             h = blk(h, temb, within if use_within else glob)
-        out = self.out(self.out_norm(h)) * b["valid"][..., None]
+        out = self.out(self.out_norm(h[:, :n])) * b["valid"][:, :n, None]
         return out.new_zeros(full_shape).scatter(1, keep[..., None].expand(-1, -1, 2), out)
 
 
