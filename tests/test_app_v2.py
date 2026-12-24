@@ -76,7 +76,7 @@ def test_page_shows_the_plans_or_says_clearly_that_none_was_found(plan, tmp_path
     good = app_v2.make(Fake(), 54, 4, 7)["plans"]
     assert len(good) == 2 and "passed on try 2" in good[0]["checks"] and "passed on try 3" in good[1]["checks"]
     assert "4 of 4" in good[0]["checks"] and "unusual" not in good[0]["checks"] and "from a hall" not in good[0]["checks"]
-    assert len({f for p in good for f in p["files"]}) == 4  # every plan has its own files
+    assert len({f for p in good for f in p["files"]}) == 6  # every plan has its own picture, 3D model and CAD drawing
     assert "unusual" in app_v2.make(Fake(), 100, 4, 7)["plans"][0]["checks"]
     assert "Choose at least 2 rooms" in app_v2.make(Fake(), 54, {"bedroom": 0}, 7)["text"]
     Fake.found = 0
