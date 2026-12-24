@@ -9,6 +9,8 @@ Per floor:
   group     (R*K,)   long   room-type group of that token's room
   room_area (R*K,)   float  log(area m²) of that token's room (target size)
   total_area ()      float  log(total area m²)
+  outline   (M, 2)   float  corners of the building's inner outline (src/v2/outline.py), counter-clockwise, like corners
+  outline_valid (M,) bool   real outline corner; all False = no outline given
 Augmentation (train): the 8 symmetries of the square, and a random order of the rooms.
 """
 
@@ -23,6 +25,7 @@ import torch
 from torch.utils.data import Dataset
 
 from src.v2.data import MAX_CORNERS, MAX_ROOMS, OUT
+from src.v2.outline import MAX_OUTLINE, outline_of
 
 COORD_SCALE = 12.8  # metres: the v1 canvas half-width is 12.8 m
 
@@ -66,7 +69,13 @@ def encode(floor: dict, sym: int = 0, order: list[int] | None = None) -> dict[st
         n_corners[slot * K:(slot + 1) * K] = n
         group[slot * K:(slot + 1) * K] = room["group"]
         room_area[slot * K:(slot + 1) * K] = math.log(room["area_m2"])
+    outline, outline_valid = np.zeros((MAX_OUTLINE, 2), np.float32), np.zeros(MAX_OUTLINE, bool)
+    if floor.get("outline"):
+        pts = symmetry(np.asarray(floor["outline"], np.float64), sym)
+        pts = pts[::-1] if sym >= 4 else pts
+        outline[:len(pts)], outline_valid[:len(pts)] = pts / COORD_SCALE, True
     return {
+        "outline": torch.from_numpy(outline), "outline_valid": torch.from_numpy(outline_valid),
         "corners": torch.from_numpy(corners), "valid": torch.from_numpy(valid),
         "room_idx": torch.from_numpy(room_idx), "corner_idx": torch.from_numpy(corner_idx),
         "n_corners": torch.from_numpy(n_corners), "group": torch.from_numpy(group),
@@ -76,8 +85,10 @@ def encode(floor: dict, sym: int = 0, order: list[int] | None = None) -> dict[st
 
 
 class FloorDataset(Dataset):
-    def __init__(self, split: str, path: Path = OUT / "floors.jsonl", augment: bool = False, seed: int = 0):
+    def __init__(self, split: str, path: Path = OUT / "floors.jsonl", augment: bool = False, seed: int = 0, outlines: bool = False):
         self.floors = load_floors(path, split)
+        if outlines:
+            self.floors = [fl | {"outline": outline_of([r["corners"] for r in fl["rooms"]])} for fl in self.floors]
         self.augment = augment
         self.rng = np.random.default_rng(seed)
 
