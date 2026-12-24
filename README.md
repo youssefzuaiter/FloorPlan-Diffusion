@@ -22,11 +22,15 @@ The model needed no new training for this. Targets were written down before meas
 
 | | First drawing | Within 8 | Within 32 (the app's limit) | Target |
 |---|---|---|---|---|
-| **Number of rooms**, up to 18 rooms (425 validation homes) | 41.4 % | 90.4 % | **99.1 %** [97.6–99.6] | 95 % |
-| **Chosen rooms** (200 made-up wishes) | 12.0 % | 60.0 % | **92.5 %** [88.0–95.4] | 90 % |
+| **Number of rooms**, up to 18 rooms (425 validation homes) | 39.5 % | 87.3 % | **98.1 %** [96.3–99.0] | 95 % |
+| **Chosen rooms** (200 made-up wishes) | 13.0 % | 61.5 % | **97.0 %** [93.6–98.6] | 90 % |
 
-- All 185 delivered wishes have exactly the rooms asked for. Wishes with 12 or more rooms are the hard ones: 33 of 43 succeeded.
-- The first drawing depends a lot on the random seeds: 33 % and 41 % in two runs on the same homes.
+- All 194 delivered wishes have exactly the rooms asked for. Wishes with 12 or more rooms are the hard ones: 49 of 55 succeeded.
+- **Smaller halls:** all halls together take at most 16 % of the home (typical plan 13 %, real homes 12 %). When 32 drawings give no such plan, the app shows one with a larger hall and says so: 12 of the 194 wishes and 1 of the 417 others.
+- **No bathroom behind a bathroom:** in 24 of 62 earlier trial plans with several bathrooms, one could only be reached through another. Now it is none of 196.
+- **Storage rooms drawn apart from the house** used to cost good plans. They are now moved against it, and everything is checked again.
+- This was the second attempt. The first version of these rules reached only 84.0 % for chosen rooms, because the rules rejected too many plans.
+- The first drawing depends a lot on the random seeds: 33 % and 41 % in two runs of earlier versions on the same homes.
 - **A mistake this fixes:** in the hall version below, 18 of 426 delivered plans (4.2 %) had an oversized bathroom, closet or utility room, the worst a 52 m² bathroom. These rooms now have a largest size too.
 - These are validation homes and made-up wishes, not a final test.
 
@@ -85,16 +89,17 @@ The reader merges rooms that touch, so it undercounts the raw output; counted fr
 1. **Room list.** The app takes the room types and relative sizes from a training home of similar size with the same number of rooms. For 5 or more rooms, only training homes built around a hall are used, and every room gets a name.
 2. **Model.** A diffusion transformer (8.7 M parameters) places the corners of every room. It was trained for 80,000 steps, about 2 hours on a Colab T4.
 3. **Repair.** Small overlaps and gaps are closed, and the plan is scaled to the requested area.
-4. **Builder (ordinary code, no neural network).** It adds walls of fixed thickness, doors, an entrance and windows, using measurements from real training homes. It may swap the names of rooms and extend the hall so that the rooms open from it.
+4. **Builder (ordinary code, no neural network).** It adds walls of fixed thickness, doors, an entrance and windows, using measurements from real training homes. It may swap the names of rooms, extend the hall so that the rooms open from it, and move a detached storage room against the home.
 5. **Checks.** If one fails, the app goes back to step 1.
 
 A plan must pass all of these:
 
 - it has the requested number of rooms, and an inside area within 2 % of the request
 - the rooms fit together about as tightly as in real homes, and needed only small repairs
-- every room can be reached through doors (a separate garage, storage or utility block may have its own outside door)
+- every room can be reached through doors (a garage, storage room or utility room may have its own outside door)
 - no living room, kitchen, dining room, hall or bedroom is reached only through a private room such as a bathroom or another bedroom
 - with 5 or more rooms, the front door leads into a hall, and the living room, every bedroom and a bathroom open from a hall; in smaller homes, bedrooms and a bathroom open from the living room or a hall
+- no bathroom is reached only through another bathroom, and all halls together take at most 16 % of the home (up to 25 % only when there is no other plan)
 - no room is unusually small, no bathroom, closet, utility or storage room is unusually large, no room is pinched into two parts, and the building is in one piece
 - every living room and bedroom has a window
 - a clear path 70 cm wide leads to every main room, bedroom and bathroom
@@ -249,7 +254,7 @@ src/utils/              room/door reader (topology), validator, 3D mesh generato
 src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model, CAD and Blender files
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  189 pytest tests
+tests/                  194 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 

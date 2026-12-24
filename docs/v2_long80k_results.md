@@ -359,7 +359,7 @@ In real homes the halls take more than 16 % in more than one of five, so this is
   Both rules cost about 2 points each.
 
 **Winning the plans back** (development, 150 new wishes, seed 520000, 32 tries, 4,800 drawings; none of these wishes is used in a check). Counting why drawings fail
-showed a larger loss that has nothing to do with halls: 5.8 % of all drawings fail only because the building is in two pieces, and nearly all of those are
+showed a larger loss that has nothing to do with halls: 5.8 % of the first 1,200 drawings fail only because the building is in two pieces, and nearly all of those are
 good homes with a storage room drawn a little apart (median gap 0.5 m). For comparison, 11 % of the drawings pass. Three changes:
 - A detached storage room, utility room or garage is moved against the home, with most of a side touching, and everything is checked again (`moved_against`).
 - One of these rooms that could only open from a bedroom or bathroom gets its own door from outside instead.
@@ -374,6 +374,19 @@ good homes with a storage room drawn a little apart (median gap 0.5 m). For comp
 1. Number of rooms, the 425 validation requests with up to 18 rooms, seed 350000: **at least 95 %** within 32 tries.
 2. Chosen rooms, 200 new made-up wishes, seed 360000: **at least 90 %** within 32 tries.
 3. In the plans of both checks: no bathroom that opens only from another bathroom, a median hall share of **at most 14 %**, and **at most 10 %** of the plans from the reserve.
+
+**Results of the second check (24 December 2026, commit `e9e2120`): all targets met.** Validation homes and made-up wishes only; the test homes were not used.
+
+| | First try | Within 8 | Within 16 | Within 32 | Target |
+|---|---|---|---|---|---|
+| 1. Number of rooms, up to 18 rooms (425) | 39.5 % (168) | 87.3 % (371) | 94.4 % (401) | **98.1 %** [96.3, 99.0] (417) | 95 % |
+| 2. Chosen rooms (200) | 13.0 % (26) | 61.5 % (123) | 81.0 % (162) | **97.0 %** [93.6, 98.6] (194) | 90 % |
+
+- 3. A bathroom that opens only from another: 0 of 196 plans with several. Median hall share 13.0 % (90th percentile 15–16 %). From the reserve: 13 of 611 plans (2.1 %).
+- Without the reserve: 416 of 425 (97.9 %) and 182 of 200 (91.0 %), so both targets would also be met with small halls only.
+- All 194 delivered wishes have exactly the rooms asked for. By size: up to 8 rooms 49 of 49, 9–11 rooms 96 of 96, 12 or more 49 of 55.
+- All 432 requests of check 1: 96.8 % within 32 tries (418).
+- The Colab bundle for the outline training was made before these rules. The training is the same, but its evaluation uses the older rules, so the trained model has to be measured again with these.
 
 ## Filling a building outline (started 24 December 2026)
 
