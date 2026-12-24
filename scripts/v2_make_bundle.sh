@@ -15,7 +15,7 @@ EXTRA=COMMIT
 if [ -n "$START" ]; then cp "$START" outputs/v2/start.pt; EXTRA="COMMIT start.pt"; fi
 tar -czf "outputs/v2/$NAME" \
   -s ",^,floorplan-diffusion/," \
-  src/__init__.py src/data src/utils src/v2 scripts/v2_outline_eval.py \
+  src/__init__.py src/data src/utils src/v2 scripts/v2_outline_eval.py scripts/v2_outline_check.py \
   data/processed/v2/floors.jsonl data/processed/v2/meta.json \
   -C outputs/v2 $EXTRA
 rm -f outputs/v2/start.pt

@@ -315,3 +315,32 @@ Development runs on 100 made-up wishes (seed 1): 91 within 32 tries before the s
 - All 432 requests of check 1: 98.1 % within 32 tries (424).
 - **The first try depends a lot on the seeds, not on the new rule.** Same requests, first try: seed 140000 gives 178 of 425 with the old rules and
   176 with the new ones; seed 130000 gives 141 and 139. So the size limit costs about 2 homes in 425, and the first-try rate is best read as 33–42 %.
+
+## Filling a building outline (started 24 December 2026)
+
+**Goal:** the user gives the outside shape of a building, and every plan fills exactly that shape. This needs training: until now the model never saw an outline.
+
+**Data.** The outline of a home is the outer edge of its rooms, with walls between them closed and steps under 30 cm removed (`src/v2/outline.py`).
+4,019 of 4,391 training homes and 392 of 432 validation homes have one; the others are in several blocks or have more than 32 corners. They are trained without an outline.
+
+**Trials (development, validation homes).** The error of the predicted room corners is compared with the home's own outline and with another home's.
+
+| Design, starting from the 80,000-step weights | Steps | A wrong outline costs |
+|---|---|---|
+| Outline corners placed next to the room corners (all homes) | 1,500 | 0.00 m |
+| The same (homes up to 7 rooms) | 300 | 0.01 m |
+| Summary of the outline added to every corner (up to 7 rooms) | 300 / 1,500 | 0.05 / 0.14 m |
+| Summary and an attention step of its own (up to 7 rooms) | 1,000 | 0.21 m |
+
+The first design was dropped: with it, 11 of 48 homes got a plan within 8 tries with the outline shown and 10 of 48 with it hidden. The old model gets 6 of 48.
+The last design is now `OutlineInput` in `src/v2/model.py`.
+
+**Exact outline.** Rooms are moved onto the outline and never scaled. In 392 validation homes (real rooms, also with their walls moved by 10 and 20 cm at random)
+every finished building had exactly the given outline.
+
+**Registered before the training run** (`notebooks/colab_v2_outline.ipynb`, 40,000 steps, start: the 80,000-step weights, `--outline_drop 0.2`):
+1. Check at step 5,000: a wrong outline costs at least **0.10 m** on average (`scripts/v2_outline_check.py`). If not, the run stops.
+2. Validation homes with a usable outline and up to 18 rooms, seed 310000: **at least 80 %** get a plan within 32 tries that fills the outline exactly and passes
+   every other rule (`scripts/v2_outline_eval.py`). For comparison, the same model without seeing the outline, within 8 tries.
+3. The old way of asking (area and rooms, no outline) must not get worse: at least 95 % within 32 tries on the 425 validation requests, new seeds.
+   If it does, the app keeps the old weights for requests without an outline.
