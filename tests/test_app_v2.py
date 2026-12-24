@@ -104,3 +104,21 @@ def test_an_uploaded_outline_sets_the_area_and_its_picture_shows_the_shape():
     assert "10.00 × 8.00 m" in text and "60 m²" in text and "A note." in text
     w, h = picture.size
     assert picture.getpixel((w // 2, h // 2)) != (255, 255, 255) and picture.getpixel((w - 5, h - 5)) == (255, 255, 255)
+
+
+def test_an_empty_or_zero_seed_means_new_plans_each_time():
+    seen = []
+
+    class Fake:
+        device = "cpu"
+
+        def usual_area(self, rooms):
+            return None
+
+        def plans(self, area, rooms, seed, on_try, outer=None):
+            seen.append(seed)
+            return []
+
+    for given in (None, "", 0, 0, 159730):
+        app_v2.make(Fake(), 80, 4, given)
+    assert seen[-1] == 159730 and 0 not in seen and len(set(seen)) == 5
