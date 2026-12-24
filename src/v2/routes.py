@@ -42,8 +42,11 @@ SMALL_HOME = 6.5
 TIGHT = {"living": (8.8, 2.3), "bedroom": (5.8, 2.0), "kitchen": (2.9, 1.4), "dining": (3.4, 1.5), "bath": (1.8, 1.0)}
 
 
+SERVICE = {"bath", "closet", "storage", "utility"}  # never larger than the usual largest size: no 19 m2 closets
+
+
 def odd_sizes(name: list[str], area: list[float], width: list[float]) -> list[int]:
-    """Living rooms, bedrooms, kitchens, dining rooms and bathrooms that are unusually small, and halls that are too large."""
+    """Living rooms, bedrooms, kitchens, dining rooms and bathrooms that are unusually small, and halls and service rooms that are too large."""
     main = SOCIAL | {"bedroom", "bath"}
     largest = {k: max((i for i, n in enumerate(name) if n == k), key=lambda i: area[i], default=None) for k in SECOND}
     roomy = min(max((sum(area) / len(name) - SMALL_HOME) / (8 - SMALL_HOME), 0.0), 1.0)
@@ -54,7 +57,8 @@ def odd_sizes(name: list[str], area: list[float], width: list[float]) -> list[in
         return USUAL[n] if roomy == 1 else [t + roomy * (USUAL[n][k] - t) for k, t in ((0, TIGHT[n][0]), (1, 0), (2, TIGHT[n][1]))]
 
     return [i for i, n in enumerate(name) if n in main and (area[i] < least(i, n)[0] or width[i] < least(i, n)[2])
-            or n == "entry" and len(name) >= HALL_ROOMS and area[i] > HALL_SHARE * sum(area)]
+            or n == "entry" and len(name) >= HALL_ROOMS and area[i] > HALL_SHARE * sum(area)
+            or n in SERVICE and area[i] > USUAL[n][1]]
 
 
 def neighbours(ids, links, name: list[str]) -> dict[int, dict[int, float]]:

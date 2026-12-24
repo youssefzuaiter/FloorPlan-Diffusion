@@ -30,6 +30,7 @@ class ModelConfig:
     max_rooms: int = MAX_ROOMS
     max_corners: int = MAX_CORNERS
     within_room_layers: str = "alternate"  # "alternate": every other layer attends only within its room
+    outline: bool = False  # the model can be given the building's outline
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -53,6 +54,70 @@ class FourierScalar(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         a = x[..., None] * self.freqs
         return self.mlp(torch.cat([x[..., None], torch.sin(a), torch.cos(a)], dim=-1))
+
+
+WAVES = 6
+
+
+def waves(x: torch.Tensor) -> torch.Tensor:
+    """Coordinates in about [-1, 1] -> themselves and their sines and cosines, from the whole canvas down to 0.8 m."""
+    a = x[..., None] * math.pi * 2.0 ** torch.arange(WAVES, device=x.device, dtype=torch.float32)
+    return torch.cat([x[..., None], torch.sin(a), torch.cos(a)], dim=-1).flatten(-2)
+
+
+def _mlp(a: int, b: int) -> nn.Sequential:
+    return nn.Sequential(nn.Linear(a, b), nn.SiLU(), nn.Linear(b, b))
+
+
+def _zero(m: nn.Linear) -> nn.Linear:
+    nn.init.zeros_(m.weight)
+    nn.init.zeros_(m.bias)
+    return m
+
+
+class OutlineInput(nn.Module):
+    """The building's outline, given in two ways: a summary of the whole shape, added to every corner and to the time
+    signal, and an attention step in every other layer in which each corner looks at the outline's walls. All outputs
+    start at zero, so a model that starts from older weights starts unchanged. Only putting the walls next to the room
+    corners in the normal attention was tried first: after 1,500 steps the model still ignored them."""
+
+    def __init__(self, d: int, layers: int, heads: int = 4):
+        super().__init__()
+        f = 2 * WAVES + 1
+        self.heads, n = heads, (layers + 1) // 2
+        self.summary, self.size, self.wall = _mlp(4 * f, d), _mlp(2 * f, d), _mlp(4 * f, d)
+        self.to_corner, self.to_time = _zero(nn.Linear(d, d)), _zero(nn.Linear(d, d))
+        self.near = nn.Sequential(nn.Linear(5, 32), nn.SiLU(), nn.Linear(32, heads))  # how much a wall counts, by distance
+        self.norm = nn.ModuleList(nn.LayerNorm(d) for _ in range(n))
+        self.q = nn.ModuleList(nn.Linear(d, d) for _ in range(n))
+        self.kv = nn.ModuleList(nn.Linear(d, 2 * d) for _ in range(n))
+        self.o = nn.ModuleList(_zero(nn.Linear(d, d)) for _ in range(n))
+
+    def forward(self, points: torch.Tensor, on: torch.Tensor, x: torch.Tensor, t: torch.Tensor):
+        """points: (B, M, 2) outline corners, on: (B, M) which are real, x: (B, T, 2) noisy room corners."""
+        m = max(1, int(on.sum(1).max()))
+        start, on = points[:, :m], on[:, :m]
+        last = on.sum(1, keepdim=True) - 1
+        j = torch.arange(m, device=x.device)[None].expand(on.shape)
+        end = start.gather(1, torch.where(j < last, j + 1, 0)[..., None].expand(-1, -1, 2))
+        walls = torch.cat([start, end], dim=-1)
+        given = on.any(1)[:, None, None]
+        w = waves(walls)
+        mean = (self.summary(w) * on[..., None]).sum(1) / on.sum(1, keepdim=True).clamp(min=1)
+        s = mean + self.size(waves((start * on[..., None]).abs().amax(1)))
+        level = (t.float() / 1000)[:, None, None, None].expand(-1, x.shape[1], m, 1)
+        near = self.near(torch.cat([walls[:, None] - torch.cat([x, x], dim=-1)[:, :, None], level], dim=-1)).permute(0, 3, 1, 2)
+        see = on | ~given[..., 0]  # a home without an outline sees blanks (never nothing: that gives NaN); `given` removes the result
+        near = near.masked_fill(~see[:, None, None], torch.finfo(near.dtype).min)
+        return self.to_corner(s)[:, None] * given, self.to_time(s) * given[:, 0], (self.wall(w), near, given)
+
+    def look(self, i: int, h: torch.Tensor, seen: tuple) -> torch.Tensor:
+        w, near, given = seen
+        split = lambda z: z.unflatten(-1, (self.heads, -1)).transpose(1, 2)
+        q = self.q[i](self.norm[i](h))
+        k, v = self.kv[i](w).chunk(2, dim=-1)
+        a = nn.functional.scaled_dot_product_attention(split(q), split(k), split(v), attn_mask=near.to(q.dtype))
+        return h + self.o[i](a.transpose(1, 2).flatten(2)) * given
 
 
 class Block(nn.Module):
@@ -90,6 +155,8 @@ class CornerDenoiser(nn.Module):
         self.null_total_area = nn.Parameter(torch.zeros(d))
         self.time = nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, d))
         self.blocks = nn.ModuleList(Block(cfg) for _ in range(cfg.layers))
+        if cfg.outline:
+            self.outline_in = OutlineInput(d, cfg.layers)
         self.out_norm = nn.LayerNorm(d)
         self.out = nn.Linear(d, 2)
         nn.init.zeros_(self.out.weight)
@@ -112,6 +179,8 @@ class CornerDenoiser(nn.Module):
                 drop_cond: torch.Tensor | None = None) -> torch.Tensor:
         """x: (B, T, 2) noisy corners; t: (B,) timesteps; drop_cond: (B,) bool, True = use null area conditions."""
         cfg = self.cfg
+        outline, on = b.get("outline"), b.get("outline_valid")
+        b = {k: v for k, v in b.items() if not k.startswith("outline")}
         # Most of the R*K slots are padding: move the real corners to the front and drop the rest. Room and corner
         # identity come from embeddings, not from the position, so the result is the same and much faster.
         full_shape, valid = x.shape, b["valid"]
@@ -128,10 +197,16 @@ class CornerDenoiser(nn.Module):
         h = (self.inp(x) + self.room_emb(b["room_idx"]) + self.corner_emb(b["corner_idx"])
              + self.ncorner_emb(b["n_corners"]) + self.group_emb(b["group"]) + ra + ta)
         temb = self.time(sinusoidal(t, cfg.dim))
+        seen = None
+        if cfg.outline and on is not None and bool(on.any()):
+            to_corner, to_time, seen = self.outline_in(outline, on, x, t)
+            h, temb = h + to_corner, temb + to_time
         glob, within = self._masks(b)
         for i, blk in enumerate(self.blocks):
             use_within = cfg.within_room_layers == "alternate" and i % 2 == 1
             h = blk(h, temb, within if use_within else glob)
+            if seen is not None and i % 2 == 0:
+                h = self.outline_in.look(i // 2, h, seen)
         out = self.out(self.out_norm(h)) * b["valid"][..., None]
         return out.new_zeros(full_shape).scatter(1, keep[..., None].expand(-1, -1, 2), out)
 

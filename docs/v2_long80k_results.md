@@ -290,3 +290,57 @@ at the same target, on the same 425 requests, after changing the rules because o
   homes: median 0.539.
 - Time on the M-series laptop, 8 plans at a time: median 2.0 s, longest 6.1 s in 21 requests from 45 to 170 m².
 - This version has no test-split result. It was developed on the validation requests, so expect somewhat lower numbers on new homes.
+
+## Choosing the rooms, and a size limit for bathrooms and closets (24 December 2026)
+
+**A gap in the rules.** 18 of the 426 plans delivered by the hall version (4.2 %) have a bathroom, closet or utility room that is
+larger than usual; the worst is a 52 m² bathroom. The rules only had a smallest size for these rooms. New rule: a bathroom is at
+most 9 m², a closet 7 m², a utility room 13 m² and a storage room 14 m² (`SERVICE` in `src/v2/routes.py`). The 99.1 % above was measured without it.
+
+**Choosing the rooms.** `ChosenRoomsSampler` makes a room list with exactly the rooms someone asks for, plus one or two halls. No new training.
+Development runs on 100 made-up wishes (seed 1): 91 within 32 tries before the size limit; 63 within 8 tries after it (69 before).
+
+**Registered before measuring, new seeds:**
+1. Number of rooms, the 425 validation requests with up to 18 rooms, all rules (also the narrow-neck rule), seed 140000: **at least 95 %** within 32 tries.
+2. Chosen rooms, 200 new made-up wishes (`scripts/v2_wish_eval.py`, seed 260000): **at least 90 %** within 32 tries, each with exactly the rooms asked for.
+
+**Results (24 December 2026): both targets met.** Validation homes and made-up wishes only; the test homes were not used.
+
+| | First try | Within 8 | Within 16 | Within 32 | Target |
+|---|---|---|---|---|---|
+| 1. Number of rooms, up to 18 rooms (425) | 41.4 % (176) | 90.4 % (384) | – | **99.1 %** [97.6, 99.6] (421) | 95 % |
+| 2. Chosen rooms (200) | 12.0 % (24) | 60.0 % (120) | 77.5 % (155) | **92.5 %** [88.0, 95.4] (185) | 90 % |
+
+- All 185 delivered wishes have exactly the rooms asked for. By size: up to 8 rooms 42 of 42, 9–11 rooms 110 of 115, 12 or more 33 of 43.
+- All 432 requests of check 1: 98.1 % within 32 tries (424).
+- **The first try depends a lot on the seeds, not on the new rule.** Same requests, first try: seed 140000 gives 178 of 425 with the old rules and
+  176 with the new ones; seed 130000 gives 141 and 139. So the size limit costs about 2 homes in 425, and the first-try rate is best read as 33–42 %.
+
+## Filling a building outline (started 24 December 2026)
+
+**Goal:** the user gives the outside shape of a building, and every plan fills exactly that shape. This needs training: until now the model never saw an outline.
+
+**Data.** The outline of a home is the outer edge of its rooms, with walls between them closed and steps under 30 cm removed (`src/v2/outline.py`).
+4,019 of 4,391 training homes and 392 of 432 validation homes have one; the others are in several blocks or have more than 32 corners. They are trained without an outline.
+
+**Trials (development, validation homes).** The error of the predicted room corners is compared with the home's own outline and with another home's.
+
+| Design, starting from the 80,000-step weights | Steps | A wrong outline costs |
+|---|---|---|
+| Outline corners placed next to the room corners (all homes) | 1,500 | 0.00 m |
+| The same (homes up to 7 rooms) | 300 | 0.01 m |
+| Summary of the outline added to every corner (up to 7 rooms) | 300 / 1,500 | 0.05 / 0.14 m |
+| Summary and an attention step of its own (up to 7 rooms) | 1,000 | 0.20 m |
+
+The first design was dropped: with it, 11 of 48 homes got a plan within 8 tries with the outline shown and 10 of 48 with it hidden. The old model gets 6 of 48.
+The last design is now `OutlineInput` in `src/v2/model.py`.
+
+**Exact outline.** Rooms are moved onto the outline and never scaled. In 392 validation homes (real rooms, also with their walls moved by 10 and 20 cm at random)
+every finished building had exactly the given outline.
+
+**Registered before the training run** (`notebooks/colab_v2_outline.ipynb`, 40,000 steps, start: the 80,000-step weights, `--outline_drop 0.2`):
+1. Check at step 5,000: a wrong outline costs at least **0.10 m** on average (`scripts/v2_outline_check.py`). If not, the run stops.
+2. Validation homes with a usable outline and up to 18 rooms, seed 310000: **at least 80 %** get a plan within 32 tries that fills the outline exactly and passes
+   every other rule (`scripts/v2_outline_eval.py`). For comparison, the same model without seeing the outline, within 8 tries.
+3. The old way of asking (area and rooms, no outline) must not get worse: at least 95 % within 32 tries on the 425 validation requests, new seeds.
+   If it does, the app keeps the old weights for requests without an outline.

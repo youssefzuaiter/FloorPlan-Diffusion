@@ -18,3 +18,5 @@ onnxconverter-common==1.16.0
 # version 2 (2026-12-23): room polygons, tests
 shapely==2.1.2
 pytest==9.2.0
+# CAD files (2026-12-24)
+ezdxf==1.4.5

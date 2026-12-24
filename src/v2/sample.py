@@ -92,6 +92,69 @@ class RoomProgramSampler:
                 "rooms": [{"group": r["group"], "type": r["type"], "area_m2": a, "corners": [[0.0, 0.0]] * len(r["corners"])} for r, a in zip(rooms, sizes)]}
 
 
+class ChosenRoomsSampler:
+    """A room list with exactly the rooms someone asked for, plus one or two halls.
+
+    Starts from the training home (built around a hall) whose rooms and area are closest to the wish. Surplus rooms are
+    dropped, smallest first; a missing room is borrowed from another training home of about the same area. Every home has one
+    living room and one kitchen. `wish` = {"bedroom": 2, "bath": 1, ...}, the kinds and limits are in CHOICES."""
+
+    CHOICES = {"bedroom": (0, 5), "bath": (1, 3), "closet": (0, 3), "storage": (0, 2), "dining": (0, 1), "utility": (0, 1), "garage": (0, 1)}
+    ALWAYS = {"living": 1, "kitchen": 1}
+
+    def __init__(self, lists: RoomProgramSampler, seed: int = 0):
+        self.homes = [f for n, floors in lists.by_n.items() if n >= HALL_ROOMS for f in floors]
+        self.kinds = [*self.ALWAYS, *self.CHOICES]
+        self.area = np.array([sum(r["area_m2"] for r in f["rooms"]) for f in self.homes])
+        self.have = np.array([[sum(GROUPS[r["group"]] == k for r in f["rooms"]) for k in self.kinds] for f in self.homes])
+        self.halls = np.array([min(sum(GROUPS[r["group"]] == "entry" for r in f["rooms"]), 2) for f in self.homes])
+        self.rng = np.random.default_rng(seed)
+
+    def full_wish(self, wish: dict[str, int]) -> dict[str, int]:
+        for k, v in wish.items():
+            low, high = self.CHOICES.get(k, (0, -1))
+            if not low <= v <= high:
+                raise ValueError(f"{k}: {v} is not possible" + (f", choose {low} to {high}" if high >= 0 else ""))
+        out = self.ALWAYS | {k: wish.get(k, low) for k, (low, _) in self.CHOICES.items()}
+        if sum(out.values()) + 1 < HALL_ROOMS:
+            raise ValueError(f"choose at least {HALL_ROOMS - 1 - sum(self.ALWAYS.values())} rooms besides the living room and kitchen")
+        return out
+
+    def usual_area(self, wish: dict[str, int]) -> tuple[int, int]:
+        """The area most homes with about these rooms have: 10th to 90th percentile of the 40 most similar ones."""
+        want = self.full_wish(wish)
+        near = np.argsort(np.abs(self.have - np.array([want[x] for x in self.kinds])).sum(1), kind="stable")[:40]
+        return tuple(np.percentile(self.area[near], [10, 90]).round().astype(int))
+
+    def _borrow(self, kind: str, area: float) -> dict:
+        """A room of this kind from one of the 40 homes closest in area that have one, at the size it would have here."""
+        has = np.flatnonzero(self.have[:, self.kinds.index(kind)] > 0)
+        i = int(self.rng.choice(has[np.argsort(np.abs(np.log(self.area[has] / area)))[:40]]))
+        rooms = [r for r in self.homes[i]["rooms"] if GROUPS[r["group"]] == kind]
+        r = rooms[int(self.rng.integers(len(rooms)))]
+        return r | {"area_m2": r["area_m2"] * area / self.area[i]}
+
+    def sample(self, area: float, wish: dict[str, int], k: int = 5, look: int = 60) -> dict:
+        want = self.full_wish(wish)
+        far = np.abs(self.have - np.array([want[x] for x in self.kinds])).sum(1) + 2.0 * np.abs(np.log(self.area / area)) + (self.halls - 1)  # one hall rather than two
+        lists, spare = [], None
+        for i in np.argsort(far, kind="stable")[:look]:
+            home, rooms = self.homes[i], []
+            for kind, n in {**want, "entry": 2}.items():
+                mine = sorted((r for r in home["rooms"] if GROUPS[r["group"]] == kind), key=lambda r: -r["area_m2"])[:n]
+                rooms += [r | {"area_m2": r["area_m2"] * area / self.area[i]} for r in mine]
+                rooms += [self._borrow(kind, area) for _ in range(n - len(mine))] if kind != "entry" else []
+            scale = area / sum(r["area_m2"] for r in rooms)
+            made = {"area_m2": area, "donor": home["plan"] + "/" + home["floor"],
+                    "rooms": [{"group": r["group"], "type": r["type"], "area_m2": r["area_m2"] * scale, "corners": [[0.0, 0.0]] * len(r["corners"])} for r in rooms]}
+            spare = spare or made
+            if not odd_sizes([GROUPS[r["group"]] for r in made["rooms"]], [r["area_m2"] for r in made["rooms"]], [math.inf] * len(rooms)):
+                lists.append(made)
+            if len(lists) == k:
+                break
+        return lists[int(self.rng.integers(len(lists)))] if lists else spare  # none fits well: let the checks decide
+
+
 # ----------------------------------------------------------------------------------------- sampling
 def load_model(ckpt: Path, device: str) -> CornerDenoiser:
     st = torch.load(ckpt, map_location=device, weights_only=False)
