@@ -2,20 +2,44 @@
 
 from __future__ import annotations
 
-from src.v2.build import build_plan
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
+
+from src.v2.build import WALL_OUT, build_plan
 from src.v2.draw import room_names
-from src.v2.sample import RoomProgramSampler, evaluate_layout, generate
+from src.v2.outline import ring
+from src.v2.sample import ACCEPT_OVERLAP_SHARE, ACCEPT_REPAIR_SHARE, WALL_BRIDGE_M, RoomProgramSampler, evaluate_layout, generate
 
 MAX_TRIES = 32
+ROOMS_SHARE = 0.957        # of the space inside the outside walls: rooms, without the inside walls (median of the training homes)
+ACCEPT_OUTLINE_SHARE = 0.10  # the drawn rooms may leave out, or stick out by, this share of a given outline
 
 
-def finish(program: dict, drawn: list, area: float) -> dict | None:
-    """One drawing -> a finished plan, or None when it breaks a rule."""
+def inside_of(outer: Polygon) -> Polygon:
+    """The space inside the outside walls: this outline is what the model gets."""
+    return outer.buffer(-WALL_OUT, join_style="mitre")
+
+
+def off_outline(polys: list, outer: Polygon) -> float:
+    """How badly drawn rooms fit an outline: the larger of the share left empty and the share outside."""
+    inner = inside_of(outer)
+    solid = unary_union([Polygon(p).buffer(WALL_BRIDGE_M / 2, join_style="mitre") for p in polys if len(p) > 2])
+    solid = solid.buffer(-WALL_BRIDGE_M / 2, join_style="mitre")
+    return max(inner.difference(solid).area, solid.difference(inner).area) / inner.area
+
+
+def finish(program: dict, drawn: list, area: float, outer: Polygon | None = None) -> dict | None:
+    """One drawing -> a finished plan, or None when it breaks a rule. With `outer`, the building gets exactly that outline."""
     layout = evaluate_layout(drawn, area, len(program["rooms"]))
-    if not layout["accepted"]:
-        return None
     groups = [r["group"] for r in program["rooms"]]
-    plan = build_plan(layout["polygons_m"], groups, area)
+    if outer is not None:  # nothing is scaled: the rooms have to fit the outline as they were drawn
+        layout["polygons_m"] = [[[x / layout["scale"], y / layout["scale"]] for x, y in p] for p in layout["polygons_m"]]
+        if not (layout["rooms_exact"] and layout["overlap_m2"] <= ACCEPT_OVERLAP_SHARE * area and layout["repair_change_m2"] <= ACCEPT_REPAIR_SHARE * area
+                and off_outline(layout["polygons_m"], outer) <= ACCEPT_OUTLINE_SHARE):
+            return None
+    elif not layout["accepted"]:
+        return None
+    plan = build_plan(layout["polygons_m"], groups, area, outer=outer)
     if not plan["complete"]:
         return None
     types = [program["rooms"][j].get("type", "") for j in plan["take"]]  # rooms may have swapped names
@@ -47,16 +71,21 @@ def fulfil(model, requests: list[tuple[float, int]], sampler: RoomProgramSampler
     return out
 
 
-def several(model, sampler, area: float, rooms, want: int = 4, max_tries: int = MAX_TRIES, seed: int = 0, device: str = "cpu",
-            on_try=None, ahead: int = 8) -> list[dict]:
-    """Up to `want` different plans for one request, in the order they were drawn. Each one passes every rule."""
-    found = []
+def several(model, sampler, area: float | None, rooms, want: int = 4, max_tries: int = MAX_TRIES, seed: int = 0, device: str = "cpu",
+            on_try=None, ahead: int = 8, outer: Polygon | None = None) -> list[dict]:
+    """Up to `want` different plans for one request, in the order they were drawn. Each one passes every rule.
+
+    With `outer` (the outside of a building, around (0, 0)), every plan fills it, and the area follows from it."""
+    found, given = [], {}
+    if outer is not None:
+        inner = inside_of(outer)
+        area, given = ROOMS_SHARE * inner.area, {"outline": ring(inner).tolist()}
     for t in range(0, max_tries, ahead):
         if on_try:
             on_try(t + 1, len(found))
-        programs = [sampler.sample(area, rooms) for _ in range(min(ahead, max_tries - t))]
+        programs = [sampler.sample(area, rooms) | given for _ in range(min(ahead, max_tries - t))]
         for k, (p, drawn) in enumerate(zip(programs, generate(model, programs, seed=seed + 1000 * t, device=device)), t + 1):
-            if done := finish(p, drawn, area):
+            if done := finish(p, drawn, area, outer):
                 found.append({"area": area, "rooms": len(p["rooms"]), "tries": k} | done)
         if len(found) >= want:
             break

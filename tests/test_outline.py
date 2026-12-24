@@ -99,7 +99,9 @@ LONG = [[-4, -2.5], [4, -2.5], [4, 1], [2, 1], [2, 2.5], [-4, 2.5]]
 def small_model(**kw):
     torch.manual_seed(0)
     m = CornerDenoiser(ModelConfig(dim=32, layers=2, heads=2, **kw)).eval()
-    torch.nn.init.normal_(m.out.weight)
+    for name, w in m.named_parameters():  # the parts that start at zero
+        if name.startswith("out.") or any(x in name for x in ("to_corner", "to_time", "outline_in.o.")):
+            torch.nn.init.normal_(w, std=0.1)
     return m
 
 
@@ -134,3 +136,17 @@ def test_the_outline_turns_with_the_rooms(sym):
     rooms = [Polygon(d["corners"][s:s + 4].numpy()) for s in (0, MAX_CORNERS)]
     assert p.exterior.is_ccw and all(r.exterior.is_ccw for r in rooms)
     assert p.buffer(1e-4).contains(rooms[0]) and rooms[1].difference(p).area * 12.8**2 == pytest.approx(3, abs=0.01)
+
+
+def test_a_new_outline_model_starts_exactly_like_the_old_weights():
+    torch.manual_seed(1)
+    new, b, t = CornerDenoiser(ModelConfig(dim=32, layers=2, heads=2, outline=True)), batch(HOME | {"outline": LONG}), torch.tensor([500])
+    torch.nn.init.normal_(new.out.weight)
+    x = torch.randn(b["corners"].shape)
+    assert torch.allclose(new(x, t, b), new(x, t, batch(HOME)), atol=1e-6)
+
+
+def test_half_precision_gives_numbers_also_for_homes_without_an_outline():
+    m, b = small_model(outline=True), batch(HOME | {"outline": LONG}, HOME)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        assert torch.isfinite(m(torch.randn(b["corners"].shape), torch.tensor([10, 990]), b)).all()

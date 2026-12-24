@@ -8,6 +8,7 @@ from shapely.ops import unary_union
 from src.v2.build import WALL_IN, build_plan, snap_rooms
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
+from src.v2.request import ACCEPT_OUTLINE_SHARE, finish, off_outline
 
 
 def rect(x, y, w, h):
@@ -181,3 +182,27 @@ def test_a_door_moves_along_the_wall_to_where_there_is_free_floor():
     x1 = door.bounds[2]
     front = Polygon([(x1, door.bounds[1]), (x1 + 0.7, door.bounds[1]), (x1 + 0.7, door.bounds[3]), (x1, door.bounds[3])])
     assert front.difference(plan["rooms"][1]).area < 0.01
+
+
+# ------------------------------------------------------------------------------------------------ a given outline
+OUTER = Polygon([(-5, -3.5), (5, -3.5), (5, 1), (3, 1), (3, 3.5), (-5, 3.5)])
+FILLS = [[(-4.6, -3.1), (0, -3.1), (0, 0.8), (-4.6, 0.8)], [(0.1, -3.3), (4.7, -3.3), (4.7, 0.6), (0.1, 0.6)],
+         [(-4.8, 0.9), (-1, 0.9), (-1, 3.3), (-4.8, 3.3)], [(-0.9, 0.9), (2.6, 0.9), (2.6, 3.1), (-0.9, 3.1)]]
+
+
+def test_the_building_gets_exactly_the_given_outline():
+    p = build_plan(FILLS, [GROUPS.index(n) for n in ("living", "bedroom", "bath", "entry")], None, outer=OUTER)
+    assert p["ok"] and p["outer"].symmetric_difference(OUTER).area < 1e-3
+    assert unary_union(p["cells"]).area == pytest.approx(sum(c.area for c in p["cells"]), abs=1e-6)  # no gaps, no overlaps
+
+
+def test_an_outline_with_a_part_narrower_than_its_walls_is_refused():
+    thin = Polygon([(-5, -3.5), (5, -3.5), (5, 3.5), (0.3, 3.5), (0.3, 6), (0, 6), (0, 3.5), (-5, 3.5)])
+    assert build_plan(FILLS, [1, 2, 5, 6], None, outer=thin)["why"] == "outline too narrow"
+
+
+def test_rooms_that_miss_the_outline_are_not_stretched_into_it():
+    program = {"rooms": [{"group": g} for g in (1, 2, 5, 6)]}
+    half = [np.array(r) * [0.5, 1] for r in FILLS]
+    assert off_outline(half, OUTER) > ACCEPT_OUTLINE_SHARE and finish(program, half, 60.0, OUTER) is None
+    assert off_outline(FILLS, OUTER) < ACCEPT_OUTLINE_SHARE
