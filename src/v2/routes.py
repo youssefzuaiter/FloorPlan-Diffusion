@@ -31,7 +31,8 @@ DETOUR = {frozenset(k): v for k, v in {
     ("entry", "living"): 0.5, ("entry", "kitchen"): 1, ("entry", "dining"): 1}.items()}
 NOT_FROM_KITCHEN = {frozenset(("bath", "kitchen")), frozenset(("bedroom", "kitchen"))}  # also in homes without a hall
 SECOND = {"living": (6, 35, 2.0), "bath": (1.2, 9, 0.85)}  # besides the main one: an office or library, a toilet
-HALL_SHARE = 0.16  # all halls together take no more than this share of the home
+HALL_SHARE = 0.16  # all halls together should take no more than this share of the home
+HALL_MOST = 0.25  # and never more than this: a plan in between is only used when there is no other (`wide_hall`)
 HALL_ASK = 0.14  # the model is asked for halls up to this share: finished halls come out larger, to reach every room
 # Smallest and largest usual inside area (m2) and smallest width (m): about the 5th to 95th percentile of training homes.
 USUAL = {"living": (10, 35, 2.6), "bedroom": (7, 20, 2.2), "kitchen": (4.4, 22, 1.6), "dining": (3.9, 16, 1.5), "bath": (2.2, 9, 1.1),
@@ -46,7 +47,12 @@ TIGHT = {"living": (8.8, 2.3), "bedroom": (5.8, 2.0), "kitchen": (2.9, 1.4), "di
 SERVICE = {"bath", "closet", "storage", "utility"}  # never larger than the usual largest size: no 19 m2 closets
 
 
-def odd_sizes(name: list[str], area: list[float], width: list[float], hall_share: float | None = None) -> list[int]:
+def hall_share(name: list[str], area: list[float]) -> float:
+    """Share of the home taken by all halls together; 0 in homes too small to be built around a hall."""
+    return sum(a for a, n in zip(area, name) if n == "entry") / sum(area) if len(name) >= HALL_ROOMS else 0.0
+
+
+def odd_sizes(name: list[str], area: list[float], width: list[float], halls_up_to: float | None = None) -> list[int]:
     """Living rooms, bedrooms, kitchens, dining rooms and bathrooms that are unusually small, and halls and service rooms that are too large."""
     main = SOCIAL | {"bedroom", "bath"}
     largest = {k: max((i for i, n in enumerate(name) if n == k), key=lambda i: area[i], default=None) for k in SECOND}
@@ -57,10 +63,10 @@ def odd_sizes(name: list[str], area: list[float], width: list[float], hall_share
             return SECOND[n]
         return USUAL[n] if roomy == 1 else [t + roomy * (USUAL[n][k] - t) for k, t in ((0, TIGHT[n][0]), (1, 0), (2, TIGHT[n][1]))]
 
-    halls = [i for i, n in enumerate(name) if n == "entry"]
-    wide = len(name) >= HALL_ROOMS and sum(area[i] for i in halls) > (hall_share or HALL_SHARE) * sum(area)
+    hall = max((i for i, n in enumerate(name) if n == "entry"), key=lambda i: area[i], default=None)
+    wide = hall_share(name, area) > (halls_up_to or HALL_SHARE)
     return [i for i, n in enumerate(name) if n in main and (area[i] < least(i, n)[0] or width[i] < least(i, n)[2])
-            or wide and i == max(halls, key=lambda h: area[h])
+            or wide and i == hall
             or n in SERVICE and area[i] > USUAL[n][1]]
 
 

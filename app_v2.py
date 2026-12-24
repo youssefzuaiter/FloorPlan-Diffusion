@@ -80,11 +80,13 @@ def checks_markdown(result: dict) -> str:
             ("Inside area, without walls", f"{plan['area_m2']:.1f} m² of {result['area']:.0f} m²"),
             ("Every room can be reached", f"{doors} inside door{'s' * (doors != 1)}, {outside} outside door{'s' * (outside != 1)}"),
             *([("Front door, living room, every bedroom and a bathroom open from a hall", "yes")] if n >= HALL_ROOMS else []),
+            *([("Halls, share of the home", f"{100 * plan['halls']:.0f} %" + (", more than usual" if plan["wide_hall"] else ""))] if n >= HALL_ROOMS else []),
             ("No main room behind a bathroom, closet or storage room", "yes"),
             ("Clear 70 cm path to every main room, bedroom and bathroom", "yes"),
             ("Window in every living room and bedroom", f"{windows} window{'s' * (windows != 1)}")]
     tries = "the first try" if result["tries"] == 1 else f"try {result['tries']}"
-    return "\n".join([f"### All checks passed on {tries}", "", "| Check | Result |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows])
+    title = f"All checks passed on {tries}" if not plan["wide_hall"] else f"Large hall: {MAX_TRIES} tries gave no plan with a smaller one"
+    return "\n".join([f"### {title}", "", "| Check | Result |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows])
 
 
 def room_table(result: dict) -> list[list]:
