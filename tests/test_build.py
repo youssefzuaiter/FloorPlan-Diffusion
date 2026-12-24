@@ -128,6 +128,21 @@ def test_a_request_is_redrawn_until_a_plan_passes_and_failure_is_reported(monkey
     assert bad["tries"] is None and bad["plan"] is None
 
 
+def test_several_plans_are_collected_until_there_are_enough(monkeypatch):
+    import src.v2.request as R
+    types = [{"group": k} for k in g("living", "bedroom", "bath")]
+    good = [rect(0, 0, 5, 4), rect(5, 0, 4, 2.5), rect(5, 2.5, 4, 1.5)]
+    apart = [rect(0, 0, 5, 4), rect(12, 0, 4, 2.5), rect(5, 2.5, 4, 1.5)]
+
+    class Lists:
+        def sample(self, area, n):
+            return {"rooms": types}
+
+    monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [apart, good, good][:len(programs)])
+    ask = lambda want, tries: [r["tries"] for r in R.several(None, Lists(), 36.0, 3, want, tries, ahead=3)]
+    assert ask(3, 9) == [2, 3, 5] and ask(3, 4) == [2, 3] and ask(1, 9) == [2]
+
+
 def test_windows_go_on_outside_walls_and_stay_clear_of_the_entrance():
     # living room with the only entrance, a bedroom, and a bath that should get no window
     plan = build_plan([rect(0, 0, 5, 4), rect(5, 0, 4, 4), rect(0, 4, 3, 2)], g("living", "bedroom", "bath"), 42.0)

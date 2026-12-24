@@ -290,3 +290,16 @@ at the same target, on the same 425 requests, after changing the rules because o
   homes: median 0.539.
 - Time on the M-series laptop, 8 plans at a time: median 2.0 s, longest 6.1 s in 21 requests from 45 to 170 m².
 - This version has no test-split result. It was developed on the validation requests, so expect somewhat lower numbers on new homes.
+
+## Choosing the rooms, and a size limit for bathrooms and closets (24 December 2026)
+
+**A gap in the rules.** 18 of the 426 plans delivered by the hall version (4.2 %) have a bathroom, closet or utility room that is
+larger than usual; the worst is a 52 m² bathroom. The rules only had a smallest size for these rooms. New rule: a bathroom is at
+most 9 m², a closet 7 m², a utility room 13 m² and a storage room 14 m² (`SERVICE` in `src/v2/routes.py`). The 99.1 % above was measured without it.
+
+**Choosing the rooms.** `ChosenRoomsSampler` makes a room list with exactly the rooms someone asks for, plus one or two halls. No new training.
+Development runs on 100 made-up wishes (seed 1): 91 within 32 tries before the size limit; 63 within 8 tries after it (69 before).
+
+**Registered before measuring, new seeds:**
+1. Number of rooms, the 425 validation requests with up to 18 rooms, all rules (also the narrow-neck rule), seed 140000: **at least 95 %** within 32 tries.
+2. Chosen rooms, 200 new made-up wishes (`scripts/v2_wish_eval.py`, seed 260000): **at least 90 %** within 32 tries, each with exactly the rooms asked for.
