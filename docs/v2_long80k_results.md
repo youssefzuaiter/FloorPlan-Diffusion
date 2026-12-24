@@ -336,7 +336,7 @@ In real homes the halls take more than 16 % in more than one of five, so this is
 2. Chosen rooms, 200 new made-up wishes, seed 340000: **at least 90 %** within 32 tries.
 3. In the plans of both checks: no bathroom that opens only from another bathroom, and a median hall share of **at most 14 %**.
 
-**Results (24 December 2026): target 2 missed, so this is not merged yet.**
+**Results of the first check (24 December 2026): target 2 missed, so it was not merged.**
 
 | | First try | Within 8 | Within 16 | Within 32 | Target | |
 |---|---|---|---|---|---|---|
@@ -356,7 +356,24 @@ In real homes the halls take more than 16 % in more than one of five, so this is
 | new | 18 % | 92.2 % | 14.4 % |
 | new | 16 % | 91.1 % | 14.0 % |
 
-  Both rules cost about 2 points each. Next idea: look for a plan with a small hall first, and accept a larger one only when there is none.
+  Both rules cost about 2 points each.
+
+**Winning the plans back** (development, 150 new wishes, seed 520000, 32 tries, 4,800 drawings; none of these wishes is used in a check). Counting why drawings fail
+showed a larger loss that has nothing to do with halls: 5.8 % of all drawings fail only because the building is in two pieces, and nearly all of those are
+good homes with a storage room drawn a little apart (median gap 0.5 m). For comparison, 11 % of the drawings pass. Three changes:
+- A detached storage room, utility room or garage is moved against the home, with most of a side touching, and everything is checked again (`moved_against`).
+- One of these rooms that could only open from a bedroom or bathroom gets its own door from outside instead.
+- A plan whose halls take 16–25 % (`HALL_MOST`) is kept in reserve, and only given when 32 tries bring nothing with smaller halls. The app says so.
+
+| The same 4,800 drawings | Within 8 | Within 16 | Within 32 | With the reserve |
+|---|---|---|---|---|
+| Rules that missed the target | 40.0 % | 62.0 % | 82.7 % | – |
+| With the three changes | 60.7 % | 81.3 % | 90.7 % | **94.7 %** |
+
+**Registered before measuring, second check, new seeds** (a plan from the reserve counts, and is also reported separately):
+1. Number of rooms, the 425 validation requests with up to 18 rooms, seed 350000: **at least 95 %** within 32 tries.
+2. Chosen rooms, 200 new made-up wishes, seed 360000: **at least 90 %** within 32 tries.
+3. In the plans of both checks: no bathroom that opens only from another bathroom, a median hall share of **at most 14 %**, and **at most 10 %** of the plans from the reserve.
 
 ## Filling a building outline (started 24 December 2026)
 

@@ -18,12 +18,12 @@ import math
 
 import numpy as np
 from shapely import set_precision
-from shapely.affinity import scale as sh_scale
+from shapely.affinity import scale as sh_scale, translate
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import linemerge, unary_union
 
 from src.v2.data import GROUPS
-from src.v2.routes import HALL_ROOMS, OPEN_ROUTE, OWN_ENTRANCE, P_LINK, USUAL, components, front_door, name_rooms, neighbours, odd_sizes, off_hall
+from src.v2.routes import HALL_MOST, HALL_ROOMS, HALL_SHARE, OPEN_ROUTE, OWN_ENTRANCE, P_LINK, USUAL, components, front_door, hall_share, name_rooms, neighbours, odd_sizes, off_hall
 
 WALL_IN, WALL_OUT = 0.12, 0.25
 DOOR, ENTRANCE, DOOR_MARGIN = 0.80, 0.90, 0.05
@@ -300,6 +300,9 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], where:
         if (found := front_door(comp, nb, outside, name)) is None:
             return
         root, best, prev, crossing = found
+        off_here = off_hall(name, root, prev)
+        apart = [i for i in off_here if name[i] in OWN_ENTRANCE and i in outside and i != root and i not in prev.values()]
+        prev = {v: u for v, u in prev.items() if v not in apart}  # not through a bedroom: these get their own door from outside
         entrances.append({"room": root, "box": _door_box(outside[root], ENTRANCE, half, face)})
         links = {tuple(sorted(e)) for e in prev.items()}
         for i, j in walls:
@@ -309,9 +312,11 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], where:
         for i, j in sorted(links):
             doors.append({"rooms": (i, j), "box": _door_box(walls[i, j], DOOR, half, half)})
         reached.update(best)
-        through_private.extend(crossing)
+        through_private.extend(i for i in crossing if i not in apart)
+        for i in apart:
+            entrances.append({"room": i, "box": _door_box(outside[i], ENTRANCE, half, face)})
         if main:
-            off.extend(off_hall(name, root, prev))
+            off.extend(i for i in off_here if i not in apart)
 
     if comps:
         enter(comps[0], True)
@@ -431,6 +436,33 @@ def _trimmed(piece: Polygon, along: int, giver: Polygon, hall: Polygon, targets,
     return out
 
 
+def moved_against(cells: list[Polygon], name: list[str], most: int = 8) -> list[list[Polygon]]:
+    """New versions of the cells in which a detached storage room, garage or utility room stands against the home, nearest place first.
+
+    Real homes in the data often have such a room apart from the rest, and the model draws them that way too."""
+    solid = unary_union(cells)
+    parts = sorted(getattr(solid, "geoms", [solid]), key=lambda g: -g.area)
+    if len(parts) < 2:
+        return []
+    home, part, others = parts[0], parts[1], unary_union(parts[:1] + parts[2:])
+    ids = [i for i, c in enumerate(cells) if part.distance(c.representative_point()) < GRID]
+    if any(name[i] not in OWN_ENTRANCE for i in ids):
+        return []
+    x0, y0, x1, y1 = part.bounds
+    contact = max(DOOR + WALL_IN, 0.8 * min(x1 - x0, y1 - y0))  # most of a side, not just a corner
+    hx, hy = ({round(c[k], 3) for c in home.exterior.coords} for k in (0, 1))
+    side = lambda lines, a, z: {v - w for v in lines for w in (a, z)}  # moves that make an edge of the part flush with a line of the home
+    moves = {(dx, dy) for dx in side(hx, x0, x1) for dy in {0.0} | side(hy, y0, y1)} | {(dx, dy) for dy in side(hy, y0, y1) for dx in {0.0} | side(hx, x0, x1)}
+    out = []
+    for dx, dy in sorted(moves, key=lambda m: (round(abs(m[0]) + abs(m[1]), 6), m)):
+        there = set_precision(translate(part, dx, dy), GRID)
+        if others.intersection(there).area < 1e-6 and home.boundary.intersection(there.boundary).length >= contact:
+            out.append([set_precision(translate(c, dx, dy), GRID) if i in ids else c for i, c in enumerate(cells)])
+            if len(out) == most:
+                break
+    return out
+
+
 def pinched(room: Polygon) -> bool:
     """Is the room really two parts, joined by a neck narrower than NECK?"""
     parts = room.buffer(-NECK / 2, join_style="mitre")
@@ -464,7 +496,14 @@ def build_plan(polys_m: list, groups: list[int], area: float | None, rename: boo
     cells = fit(snap_rooms(polys, frame))
     plan = _finish(cells, groups, area, rename)
     names = lambda: [GROUPS[g] for g in plan["groups"]]
-    trouble = lambda p: (bool(p["why"]), len(p["off_hall"]) + len(p["awkward"]) + len(p["dark"]) + len(p["tight"]) + len(p["odd"]) + len(p["split"]))
+    trouble = lambda p: (bool(p["why"]), len(p["off_hall"]) + len(p["awkward"]) + len(p["dark"]) + len(p["tight"]) + len(p["odd"]) + len(p["split"]),
+                         p["wide_hall"])
+    while rename and outer is None and not plan["why"] and not plan["one_piece"]:
+        tries = [_finish(fit(c), plan["groups"], area, rename=True) for c in moved_against(plan["cells"], names())]
+        joined = min((p for p in tries if len(getattr(p["outer"], "geoms", [0])) < len(plan["outer"].geoms)), key=trouble, default=None)
+        if joined is None or joined["why"]:
+            break
+        plan = joined | {"take": [plan["take"][t] for t in joined["take"]], "joined": True}
     while rename and not plan["why"] and plan["off_hall"] and len(cells) >= HALL_ROOMS and "entry" in names():
         tries = [_finish(fit(c), plan["groups"], area, rename=True) for c in
                  hall_extensions(plan["cells"], names(), plan["off_hall"], names()[plan["entrances"][0]["room"]] != "entry")]
@@ -490,7 +529,9 @@ def _finish(cells: list[Polygon | None], groups: list[int], area: float | None, 
         take = name_rooms([GROUPS[g] for g in groups], list(where["walls"]), where["outside"], lit, [r.area for r in rooms], [_width(r) for r in rooms])
     groups = [groups[t] for t in take]
     d = place_doors(cells, rooms, where, groups)
-    odd = [] if any(x is None for x in rooms) else odd_sizes([GROUPS[g] for g in groups], [x.area for x in rooms], [_width(x) for x in rooms])
+    whole, kind, size = all(x is not None for x in rooms), [GROUPS[g] for g in groups], [0.0 if x is None else x.area for x in rooms]
+    odd = odd_sizes(kind, size, [_width(x) for x in rooms], HALL_MOST) if whole else []
+    halls = hall_share(kind, size) if whole else 0.0
     openings = [x["box"] for x in d["doors"] + d["entrances"]]
     walls = outer.difference(unary_union([r for r in rooms if r is not None] + openings))
     inside = sum(r.area for r in rooms if r is not None)
@@ -505,7 +546,7 @@ def _finish(cells: list[Polygon | None], groups: list[int], area: float | None, 
     tight = [] if why else [i for i in tight_rooms(rooms, d["doors"], d["entrances"], WALK) if GROUPS[groups[i]] in NEEDS_PATH]
     return {"ok": not why, "why": why, "tight": tight, "sensible": not why and not awkward, "awkward": awkward, "windows": d["windows"],
             "dark": dark, "complete": not why and not awkward and not dark and not tight and not d["off_hall"]
-            and not odd and not split and outer.geom_type == "Polygon", "odd": odd, "split": split, "one_piece": outer.geom_type == "Polygon",
+            and not odd and not split and outer.geom_type == "Polygon", "odd": odd, "halls": halls, "wide_hall": halls > HALL_SHARE, "split": split, "one_piece": outer.geom_type == "Polygon",
             "groups": groups, "take": take, "cells": cells, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
             "entrances": d["entrances"], "through_private": d["through_private"], "off_hall": d["off_hall"], "unreached": missing,
             "area_m2": inside, "narrow": [i for i, r in enumerate(rooms) if r is not None and r.buffer(-0.45).is_empty]}

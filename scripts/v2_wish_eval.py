@@ -45,9 +45,10 @@ if __name__ == "__main__":
     a.out.mkdir(parents=True, exist_ok=True)
     with (a.out / "wishes.jsonl").open("w") as f:
         for (area, w), r in zip(asked, res):
-            f.write(json.dumps({"area": area, "wish": w, "tries": r["tries"], "groups": [GROUPS[g] for g in r.get("groups", [])], "polygons_m": r.get("polygons_m")}) + "\n")
+            f.write(json.dumps({"area": area, "wish": w, "tries": r["tries"], "groups": [GROUPS[g] for g in r.get("groups", [])], "halls": r["plan"]["halls"] if r["plan"] else None, "wide_hall": bool(r["plan"] and r["plan"]["wide_hall"]),
+                                "doors": [d["rooms"] for d in r["plan"]["doors"]] if r["plan"] else [], "polygons_m": r.get("polygons_m")}) + "\n")
     t = np.array([r["tries"] or 99 for r in res])
     size = np.array([sum(lists.full_wish(w).values()) + 1 for _, w in asked])
     exact = [all(Counter(GROUPS[g] for g in r["groups"])[k] == v for k, v in lists.full_wish(w).items()) for (_, w), r in zip(asked, res) if r["plan"]]
-    print({f"within {k}": f"{(t <= k).sum()} of {len(t)}" for k in (1, 8, 16, 32)}, f"exactly the rooms asked for: {sum(exact)} of {len(exact)}")
+    print({f"within {k}": f"{(t <= k).sum()} of {len(t)}" for k in (1, 8, 16, 32)}, f"exactly the rooms asked for: {sum(exact)} of {len(exact)},", f"with a large hall: {sum(r['plan'] is not None and r['plan']['wide_hall'] for r in res)}")
     print({name: f"{(t[m] <= 32).sum()} of {m.sum()}" for name, m in (("up to 8 rooms", size <= 8), ("9 to 11", (size > 8) & (size < 12)), ("12 or more", size >= 12))})
