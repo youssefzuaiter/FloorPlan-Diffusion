@@ -1,10 +1,10 @@
-"""Floor plan app, v2: area and number of rooms in; a checked floor plan with walls, doors, windows and a 3D model out.
+"""Floor plan app, v2: area and rooms in; up to four checked floor plans with walls, doors, windows and a 3D model out.
 
     python app_v2.py                 # http://127.0.0.1:7861
     python app_v2.py --share         # also a temporary public link
 
 The model (src/v2) draws room shapes, src/v2/build.py turns them into a building, and every plan is checked. If a plan
-fails a check, another one is drawn, up to 32 times. Version 1 (pixels) is still in app.py.
+fails a check, another one is drawn, up to 32 times. Ask for a number of rooms, or choose which rooms. Version 1 (pixels) is still in app.py.
 
 Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt).
 """
@@ -25,9 +25,9 @@ from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import draw_plan, room_names
 from src.v2.mesh import save_glb
-from src.v2.request import MAX_TRIES, fulfil
+from src.v2.request import MAX_TRIES, several
 from src.v2.routes import HALL_ROOMS
-from src.v2.sample import RoomProgramSampler, load_model
+from src.v2.sample import ChosenRoomsSampler, RoomProgramSampler, load_model
 
 warnings.filterwarnings("ignore", message=".*oriented_envelope")  # harmless: rooms that collapse to a line are rejected
 ROOT = Path(__file__).resolve().parent
@@ -35,6 +35,7 @@ DEFAULT_CKPT = ROOT / "outputs" / "v2" / "long80k_e9de381" / "step_080000.pt"
 FLOORS = ROOT / "data" / "processed" / "v2" / "floors.jsonl"
 OUTPUT_DIR = ROOT / "outputs" / "app_v2"
 AHEAD = 8        # plans drawn at the same time
+WANT = 4         # plans to choose from
 KEEP_RUNS = 20   # newest plans kept in outputs/app_v2
 MAX_ROOMS = 18   # larger homes often fail every try (docs/v2_long80k_results.md)
 
@@ -45,6 +46,7 @@ class Planner:
         self.model = load_model(ckpt, self.device)
         floors = load_floors(FLOORS, "train")
         self.lists = RoomProgramSampler(floors)
+        self.chosen = ChosenRoomsSampler(self.lists)
         areas: dict[int, list[float]] = {}
         for f in floors:
             areas.setdefault(len(f["rooms"]), []).append(f["area_m2"])
@@ -52,9 +54,14 @@ class Planner:
         every = [f["area_m2"] for f in floors]
         self.area_range = (int(np.ceil(np.percentile(every, 0.5) / 5) * 5), int(np.floor(np.percentile(every, 99.5) / 5) * 5))
 
-    def plan(self, area: float, rooms: int, seed: int, on_try=None) -> dict:
-        self.lists.rng = np.random.default_rng(seed)  # same seed, same plan
-        return fulfil(self.model, [(area, rooms)], self.lists, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD)[0]
+    def plans(self, area: float, rooms, seed: int, on_try=None, want: int = WANT) -> list[dict]:
+        """`rooms` is a number, or the rooms to include, such as {"bedroom": 2, "bath": 1}."""
+        lists = self.chosen if isinstance(rooms, dict) else self.lists
+        lists.rng = np.random.default_rng(seed)  # same seed, same plans
+        return several(self.model, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD)
+
+    def usual_area(self, rooms) -> tuple[int, int] | None:
+        return self.chosen.usual_area(rooms) if isinstance(rooms, dict) else self.usual.get(rooms)
 
 
 def checks_markdown(result: dict) -> str:
@@ -77,60 +84,91 @@ def room_table(result: dict) -> list[list]:
     return sorted(rows, key=lambda r: -r[1])
 
 
-def make(planner: Planner, area: float, rooms: int, seed, on_try=None) -> dict:
-    """Everything the page shows for one request."""
-    rooms = int(rooms)
+def make(planner: Planner, area: float, rooms, seed, on_try=None) -> dict:
+    """Everything the page shows for one request: {"plans": [one dict per plan], "text", "status"}."""
+    rooms = rooms if isinstance(rooms, dict) else int(rooms)
     seed = int(np.random.default_rng().integers(1, 1_000_000)) if seed in (None, "") else int(seed)
     start = time.monotonic()
-    result = planner.plan(float(area), rooms, seed, on_try)
-    took = time.monotonic() - start
-    low, high = planner.usual.get(rooms, (None, None))
-    note = "" if low is None or low <= area <= high else \
-        f"\n\n{area:.0f} m² is unusual for {rooms} room{'s' * (rooms != 1)}: most such homes in the data have {low} to {high} m²."
-    if result["plan"] is None:
-        text = (f"### No plan passed every check in {MAX_TRIES} tries\n\nPress the button again, or change the area or the "
-                f"number of rooms.{note}")
-        return {"image": None, "glb": None, "checks": text, "rooms": [], "status": f"Seed {seed}, {took:.1f} s", "files": []}
+    try:
+        results = planner.plans(float(area), rooms, seed, on_try)
+    except ValueError as e:  # a combination that cannot be drawn
+        return {"plans": [], "text": f"### Please change the rooms\n\n{str(e)[:1].upper()}{str(e)[1:]}.", "status": ""}
+    status = f"Seed {seed}, {time.monotonic() - start:.1f} s on {planner.device}"
+    low, high = planner.usual_area(rooms) or (area, area)
+    what = "homes with rooms like these" if isinstance(rooms, dict) else f"homes with {rooms} room{'s' * (rooms != 1)}"
+    note = "" if low <= area <= high else f"\n\n{area:.0f} m² is unusual: most {what} in the data have {low} to {high} m²."
+    if not results:
+        return {"plans": [], "status": status, "text": f"### No plan passed every check in {MAX_TRIES} tries\n\nPress the button again, "
+                                                       f"or change the area or the rooms.{note}"}
     out = OUTPUT_DIR / f"{datetime.now():%Y%m%d-%H%M%S-%f}-seed{seed}"
     out.mkdir(parents=True, exist_ok=True)
     for old in sorted(p for p in OUTPUT_DIR.iterdir() if p.is_dir())[:-KEEP_RUNS]:
         shutil.rmtree(old)
-    image = draw_plan(result["plan"], result["groups"])
-    image.save(out / "plan.png")
-    glb = save_glb(result["plan"], result["groups"], out / "plan.glb")
-    return {"image": str(out / "plan.png"), "glb": str(glb), "checks": checks_markdown(result) + note, "rooms": room_table(result),
-            "status": f"Seed {seed}, {took:.1f} s on {planner.device}", "files": [str(out / "plan.png"), str(glb)]}
+    plans = []
+    for k, r in enumerate(results, 1):
+        image, glb = out / f"plan_{k}.png", out / f"plan_{k}.glb"
+        draw_plan(r["plan"], r["groups"]).save(image)
+        save_glb(r["plan"], r["groups"], glb)
+        plans.append({"image": str(image), "glb": str(glb), "checks": checks_markdown(r) + note, "rooms": room_table(r), "files": [str(image), str(glb)]})
+    return {"plans": plans, "text": "", "status": status}
+
+
+EXTRAS = {"Dining room": "dining", "Utility room": "utility", "Garage": "garage"}
+BY_NUMBER, BY_ROOM = "Number of rooms", "Choose the rooms"
 
 
 def build_demo(planner: Planner) -> gr.Blocks:
     low, high = planner.area_range
+    limit = ChosenRoomsSampler.CHOICES
     with gr.Blocks(title="Floor plan generator") as demo:
-        gr.Markdown("# Floor plan generator\nChoose the area and the number of rooms. Every plan is checked, and redrawn if it fails a check.")
+        gr.Markdown("# Floor plan generator\nSay what you need and compare up to four plans. Every plan is checked, and redrawn if it fails a check.")
+        made = gr.State([])
         with gr.Row():
             with gr.Column(scale=1, min_width=320):
                 area = gr.Slider(low, high, value=80, step=1, label="Inside area (m²)")
-                rooms = gr.Slider(1, MAX_ROOMS, value=8, step=1, label="Number of rooms", info="Halls, bathrooms and closets count as rooms")
-                with gr.Accordion("Repeat a plan", open=False):
-                    seed = gr.Number(value=None, precision=0, label="Seed", info="Leave empty for a new plan each time")
-                button = gr.Button("Draw a plan", variant="primary")
+                mode = gr.Radio([BY_ROOM, BY_NUMBER], value=BY_ROOM, show_label=False, container=False)
+                with gr.Group() as pick:
+                    beds, baths, closets, storage = (gr.Slider(*limit[k], value=v, step=1, label=t) for k, v, t in (
+                        ("bedroom", 2, "Bedrooms"), ("bath", 1, "Bathrooms and toilets"), ("closet", 1, "Closets"), ("storage", 0, "Storage rooms")))
+                    extras = gr.CheckboxGroup(list(EXTRAS), label="Also add", info="A living room, a kitchen and a hall are always included")
+                with gr.Group(visible=False) as count:
+                    rooms = gr.Slider(1, MAX_ROOMS, value=8, step=1, label="Number of rooms", info="Halls, bathrooms and closets count as rooms")
+                with gr.Accordion("Repeat a result", open=False):
+                    seed = gr.Number(value=None, precision=0, label="Seed", info="Leave empty for new plans each time")
+                button = gr.Button("Draw plans", variant="primary")
                 checks = gr.Markdown()
                 table = gr.Dataframe(headers=["Room", "m²"], datatype=["str", "number"], interactive=False, label="Rooms", visible=False)
                 status = gr.Markdown()
             with gr.Column(scale=2, min_width=480):
+                gallery = gr.Gallery(label="Plans that passed every check: click one to open it", columns=WANT, rows=1, height=230, object_fit="contain",
+                                     allow_preview=False, interactive=False, visible=False)
                 image = gr.Image(type="filepath", interactive=False, label="Floor plan", height=600)
                 # not in a second tab: the 3D viewer stays blank when its tab is opened while the model is arriving
                 model3d = gr.Model3D(label="3D model (drag to turn, scroll to zoom)", clear_color=(0.96, 0.96, 0.97, 1.0), height=520,
                                      camera_position=(90, 28, None))
                 files = gr.Files(label="Downloads: drawing (.png) and 3D model (.glb)", interactive=False, visible=False)
+        shown = [image, model3d, checks, table, files]
 
-        def run(area_m2, room_count, seed_value, progress=gr.Progress()):
-            r = make(planner, area_m2, room_count, seed_value,
-                     lambda t: progress((t - 1) / MAX_TRIES, desc=f"Drawing, tries {t} to {t + AHEAD - 1} of up to {MAX_TRIES}"))
-            found = bool(r["files"])
-            return (r["image"], r["glb"], r["checks"], gr.update(value=r["rooms"], visible=found), f"<sub>{r['status']}</sub>",
-                    gr.update(value=r["files"] or None, visible=found))
+        def show(plans: list[dict], k: int, text: str = ""):
+            if not plans:
+                return None, None, text, gr.update(visible=False), gr.update(value=None, visible=False)
+            p = plans[k]
+            return p["image"], p["glb"], p["checks"], gr.update(value=p["rooms"], visible=True), gr.update(value=p["files"], visible=True)
 
-        button.click(run, [area, rooms, seed], [image, model3d, checks, table, status, files])
+        def run(area_m2, how, n_beds, n_baths, n_closets, n_storage, more, room_count, seed_value, progress=gr.Progress()):
+            wish = {"bedroom": int(n_beds), "bath": int(n_baths), "closet": int(n_closets), "storage": int(n_storage)} | {EXTRAS[x]: 1 for x in more}
+            r = make(planner, area_m2, wish if how == BY_ROOM else room_count, seed_value,
+                     lambda t, found: progress((t - 1) / MAX_TRIES, desc=f"{found} of {WANT} plans found, drawing tries {t} to {t + AHEAD - 1} of up to {MAX_TRIES}"))
+            pictures = [(p["image"], f"Plan {k}") for k, p in enumerate(r["plans"], 1)]
+            return (r["plans"], gr.update(value=pictures, visible=len(pictures) > 0, selected_index=0 if pictures else None), f"<sub>{r['status']}</sub>",
+                    *show(r["plans"], 0, r["text"]))
+
+        def choose(plans, event: gr.SelectData):
+            return show(plans, event.index)
+
+        mode.change(lambda how: (gr.update(visible=how == BY_ROOM), gr.update(visible=how == BY_NUMBER)), mode, [pick, count])
+        button.click(run, [area, mode, beds, baths, closets, storage, extras, rooms, seed], [made, gallery, status, *shown])
+        gallery.select(choose, made, shown)
     return demo
 
 

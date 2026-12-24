@@ -134,3 +134,28 @@ def test_halls_toilets_and_saunas_get_their_own_names():
 def rect_(area):
     from shapely.geometry import box
     return box(0, 0, area, 1)
+
+
+def test_chosen_rooms_are_exactly_the_rooms_in_the_list():
+    from collections import Counter
+    from src.v2.sample import ChosenRoomsSampler
+    chosen = ChosenRoomsSampler(RoomProgramSampler(load_floors(split="train")))
+    for area, wish in ((90, {"bedroom": 2, "bath": 1, "closet": 1}), (150, {"bedroom": 5, "bath": 3, "closet": 3, "storage": 2, "dining": 1, "utility": 1, "garage": 1}),
+                       (45, {"bedroom": 0, "bath": 1, "closet": 1}), (70, {"bedroom": 1, "bath": 2, "utility": 1})):
+        for _ in range(10):
+            p = chosen.sample(area, wish)
+            have = Counter(GROUPS[r["group"]] for r in p["rooms"])
+            halls = have.pop("entry")
+            assert 1 <= halls <= 2 and have == Counter({k: v for k, v in chosen.full_wish(wish).items() if v})
+            assert sum(r["area_m2"] for r in p["rooms"]) == pytest.approx(area)
+        low, high = chosen.usual_area(wish)
+        assert 20 < low < high < 300
+    for wrong in ({"bedroom": 9}, {"pool": 1}, {"bath": 0}, {"bedroom": 0, "bath": 1}):
+        with pytest.raises(ValueError):
+            chosen.sample(80, wrong)
+
+
+def test_a_bathroom_or_closet_is_never_as_large_as_a_living_room():
+    names, wide = ["living", "bedroom", "entry", "kitchen", "bath", "closet"], [3.0] * 6
+    assert odd_sizes(names, [23, 14, 11, 7, 4, 3], wide) == []
+    assert odd_sizes(names, [23, 14, 11, 7, 4, 19], wide) == [5] and odd_sizes(names, [23, 14, 20, 12, 52, 3], wide) == [4]

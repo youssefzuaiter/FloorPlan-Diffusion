@@ -59,20 +59,26 @@ def test_names_are_numbered_only_when_needed():
     assert room_names([GROUPS.index(n) for n in ("bedroom", "kitchen", "bedroom", "entry")]) == ["Bedroom 1", "Kitchen", "Bedroom 2", "Hall"]
 
 
-def test_page_shows_a_plan_or_says_clearly_that_none_was_found(plan, tmp_path, monkeypatch):
+def test_page_shows_the_plans_or_says_clearly_that_none_was_found(plan, tmp_path, monkeypatch):
     monkeypatch.setattr(app_v2, "OUTPUT_DIR", tmp_path)
 
     class Fake:
-        device, usual = "cpu", {4: (30, 60)}
-        found = True
+        device, found = "cpu", 2
 
-        def plan(self, area, rooms, seed, on_try):
-            r = {"area": area, "rooms": rooms, "tries": None, "plan": None}
-            return r | {"tries": 2, "plan": plan, "groups": G} if self.found else r
+        def usual_area(self, rooms):
+            return 30, 60
 
-    good = app_v2.make(Fake(), 54, 4, 7)
-    assert "passed on try 2" in good["checks"] and "4 of 4" in good["checks"] and "unusual" not in good["checks"] and "from a hall" not in good["checks"] and len(good["files"]) == 2
-    assert "unusual" in app_v2.make(Fake(), 100, 4, 7)["checks"]
-    Fake.found = False
+        def plans(self, area, rooms, seed, on_try):
+            if rooms == {"bedroom": 0}:
+                raise ValueError("choose at least 2 rooms")
+            return [{"area": area, "rooms": 4, "tries": k + 2, "plan": plan, "groups": G} for k in range(self.found)]
+
+    good = app_v2.make(Fake(), 54, 4, 7)["plans"]
+    assert len(good) == 2 and "passed on try 2" in good[0]["checks"] and "passed on try 3" in good[1]["checks"]
+    assert "4 of 4" in good[0]["checks"] and "unusual" not in good[0]["checks"] and "from a hall" not in good[0]["checks"]
+    assert len({f for p in good for f in p["files"]}) == 4  # every plan has its own files
+    assert "unusual" in app_v2.make(Fake(), 100, 4, 7)["plans"][0]["checks"]
+    assert "Choose at least 2 rooms" in app_v2.make(Fake(), 54, {"bedroom": 0}, 7)["text"]
+    Fake.found = 0
     bad = app_v2.make(Fake(), 54, 4, None)
-    assert bad["image"] is None and "No plan passed" in bad["checks"]
+    assert bad["plans"] == [] and "No plan passed" in bad["text"]
