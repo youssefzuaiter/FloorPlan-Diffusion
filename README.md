@@ -6,11 +6,31 @@ There are two versions: **[version 2](#version-2-finished-floor-plans-that-pass-
 
 ## Version 2: finished floor plans that pass every check
 
-Version 1 drew pixels, and its room count was almost never right. Version 2 is a new model that draws **the rooms themselves** as shapes with corners. A builder then adds walls, doors, windows and an entrance, and every plan is checked before it is shown. You choose the area and the number of rooms and press one button.
+Version 1 drew pixels, and its room count was almost never right. Version 2 is a new model that draws **the rooms themselves** as shapes with corners. A builder then adds walls, doors, windows and an entrance, and every plan is checked before it is shown. You choose the area and the rooms, press one button and compare up to four plans. Each plan can be downloaded as a picture, a 3D model, a CAD drawing or a Blender file.
 
 ![Version 2 app: 80 m², 8 rooms](docs/app_v2_screenshot.jpg)
 
-### Homes built around a hall (latest version)
+### Choose the rooms, compare plans, open them in AutoCAD and Blender (latest version)
+
+- **Choose the rooms:** 0–5 bedrooms, 1–3 bathrooms, closets, storage, a dining room, a utility room, a garage. A living room, a kitchen and a hall are always included. Asking for just a number of rooms still works.
+- **Up to four different plans** per request, side by side, in about 3 seconds on a laptop.
+- **CAD drawing (.dxf)** in real millimetres, with separate layers for walls, doors, windows, rooms, names and dimensions, and doors and windows as blocks. AutoCAD 2026 opens it without errors.
+- **Blender file (.blend)** in real size, with named walls, floors, doors and windows.
+- When AutoCAD (or another CAD program) and Blender are installed, buttons in the app open the plan there directly.
+
+The model needed no new training for this. Targets were written down before measuring, on new seeds:
+
+| | First drawing | Within 8 | Within 32 (the app's limit) | Target |
+|---|---|---|---|---|
+| **Number of rooms**, up to 18 rooms (425 validation homes) | 41.4 % | 90.4 % | **99.1 %** [97.6–99.6] | 95 % |
+| **Chosen rooms** (200 made-up wishes) | 12.0 % | 60.0 % | **92.5 %** [88.0–95.4] | 90 % |
+
+- All 185 delivered wishes have exactly the rooms asked for. Wishes with 12 or more rooms are the hard ones: 33 of 43 succeeded.
+- The first drawing depends a lot on the random seeds: 33 % and 41 % in two runs on the same homes.
+- **A mistake this fixes:** in the hall version below, 18 of 426 delivered plans (4.2 %) had an oversized bathroom, closet or utility room, the worst a 52 m² bathroom. These rooms now have a largest size too.
+- These are validation homes and made-up wishes, not a final test.
+
+### Homes built around a hall
 
 The plans in the final test below passed every check, but looking at them showed layouts nobody would want: in 48.8 % of the homes with 5 or more rooms, a bedroom could only be reached through a living room, kitchen or similar (real homes: 11.9 %). Now the front door leads into a hall, and the living room, every bedroom and a bathroom open from it. The trained model is the same; the room lists, the naming, the builder and the checks changed.
 
@@ -18,7 +38,7 @@ The plans in the final test below passed every check, but looking at them showed
 
 | Validation requests | First drawing | Within 8 | Within 32 (the app's limit) |
 |---|---|---|---|
-| **Up to 18 rooms (425)** | 33.2 % [28.9–37.8] | 88.9 % [85.6–91.6] | **99.1 %** [97.6–99.6] |
+| **Up to 18 rooms (425)**, before the largest sizes above | 33.2 % [28.9–37.8] | 88.9 % [85.6–91.6] | **99.1 %** [97.6–99.6] |
 
 - **This is not a final test result.** The version was developed on these validation homes; the test homes were already used for the version below.
 - It was the second attempt at a 95 % target. The first reached 90.8 % within 16 drawings, because its minimum room sizes did not suit very small homes.
@@ -75,7 +95,7 @@ A plan must pass all of these:
 - every room can be reached through doors (a separate garage, storage or utility block may have its own outside door)
 - no living room, kitchen, dining room, hall or bedroom is reached only through a private room such as a bathroom or another bedroom
 - with 5 or more rooms, the front door leads into a hall, and the living room, every bedroom and a bathroom open from a hall; in smaller homes, bedrooms and a bathroom open from the living room or a hall
-- no room is unusually small, no room is pinched into two parts, and the building is in one piece
+- no room is unusually small, no bathroom, closet, utility or storage room is unusually large, no room is pinched into two parts, and the building is in one piece
 - every living room and bedroom has a window
 - a clear path 70 cm wide leads to every main room, bedroom and bathroom
 
@@ -226,10 +246,10 @@ project_plan.md         decisions and measured results of each phase
 src/data/               download, SVG parser, dataset, constraint normalization
 src/models/             U-Net, constraint embeddings, training, sampling, ONNX export/inference
 src/utils/              room/door reader (topology), validator, 3D mesh generator
-src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model
+src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model, CAD and Blender files
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  136 pytest tests
+tests/                  186 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 

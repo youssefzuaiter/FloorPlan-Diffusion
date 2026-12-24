@@ -31,7 +31,7 @@ class OutlineError(ValueError):
     """The drawing can't be used. The message is written for the person who uploaded it."""
 
 
-def _ring(p: Polygon) -> np.ndarray:
+def ring(p: Polygon) -> np.ndarray:
     q = np.array(p.exterior.coords)[:-1]
     return q if p.exterior.is_ccw else q[::-1]
 
@@ -41,11 +41,11 @@ def outline_of(rooms: list) -> list[list[float]] | None:
     solid = unary_union([Polygon(r).buffer(BRIDGE / 2, join_style="mitre") for r in rooms]).buffer(-BRIDGE / 2, join_style="mitre")
     if not isinstance(solid, Polygon):
         return None
-    pts = remove_short_steps(_ring(Polygon(solid.exterior).simplify(0.001)) * 100, STEP * 100) / 100
+    pts = remove_short_steps(ring(Polygon(solid.exterior).simplify(0.001)) * 100, STEP * 100) / 100
     if not 4 <= len(pts) <= MAX_OUTLINE:
         return None
     p = Polygon(pts)
-    return np.round(_ring(p), 3).tolist() if p.is_valid and p.symmetric_difference(Polygon(solid.exterior)).area < 0.05 * p.area else None
+    return np.round(ring(p), 3).tolist() if p.is_valid and p.symmetric_difference(Polygon(solid.exterior)).area < 0.05 * p.area else None
 
 
 # ------------------------------------------------------------------------------------------------ uploaded drawings
@@ -90,7 +90,7 @@ def _straight(p: Polygon) -> tuple[Polygon, float]:
         p = rotate(p, -turn, origin=(0, 0))
     else:
         turn = 0.0
-    q = _ring(p.simplify(0.01))
+    q = ring(p.simplify(0.01))
     d = np.abs(np.roll(q, -1, axis=0) - q)
     if (d.min(axis=1) > 0.02 + 0.02 * d.max(axis=1)).any():
         raise OutlineError("This outline has slanted or curved walls. The model only draws right angles.")

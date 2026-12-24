@@ -127,6 +127,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--outline", action="store_true", help="give the model the building's outline (src/v2/outline.py)")
     ap.add_argument("--outline_drop", type=float, default=0.2, help="share of homes drawn without their outline")
+    ap.add_argument("--rooms", type=int, default=0, help="only homes with an outline and up to this many rooms (quick trials)")
     ap.add_argument("--init", type=Path, help="start from the weights of this checkpoint; new parts start fresh")
     args = ap.parse_args()
 
@@ -139,9 +140,13 @@ def main() -> int:
     repair_log(log)
 
     train_ds = FloorDataset("train", args.data, augment=args.overfit == 0, seed=args.seed, outlines=args.outline)
+    if args.rooms:
+        train_ds.floors = [f for f in train_ds.floors if f.get("outline") and len(f["rooms"]) <= args.rooms]
     if args.overfit:
         train_ds = Subset(train_ds, list(range(args.overfit)) * max(1, args.batch // args.overfit))  # fill the batch
     val_ds = FloorDataset("val", args.data, outlines=args.outline) if not args.overfit else train_ds
+    if args.rooms and not args.overfit:
+        val_ds.floors = [f for f in val_ds.floors if f.get("outline") and len(f["rooms"]) <= args.rooms]
     val_fixed = Subset(val_ds, range(min(256, len(val_ds))))
     loader = DataLoader(train_ds, batch_size=args.batch, shuffle=True, drop_last=len(train_ds) >= args.batch,
                         num_workers=args.workers, persistent_workers=args.workers > 0)

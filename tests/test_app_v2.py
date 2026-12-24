@@ -68,7 +68,7 @@ def test_page_shows_the_plans_or_says_clearly_that_none_was_found(plan, tmp_path
         def usual_area(self, rooms):
             return 30, 60
 
-        def plans(self, area, rooms, seed, on_try):
+        def plans(self, area, rooms, seed, on_try, outer=None):
             if rooms == {"bedroom": 0}:
                 raise ValueError("choose at least 2 rooms")
             return [{"area": area, "rooms": 4, "tries": k + 2, "plan": plan, "groups": G} for k in range(self.found)]
