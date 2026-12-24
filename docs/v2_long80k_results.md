@@ -303,3 +303,15 @@ Development runs on 100 made-up wishes (seed 1): 91 within 32 tries before the s
 **Registered before measuring, new seeds:**
 1. Number of rooms, the 425 validation requests with up to 18 rooms, all rules (also the narrow-neck rule), seed 140000: **at least 95 %** within 32 tries.
 2. Chosen rooms, 200 new made-up wishes (`scripts/v2_wish_eval.py`, seed 260000): **at least 90 %** within 32 tries, each with exactly the rooms asked for.
+
+**Results (24 December 2026): both targets met.** Validation homes and made-up wishes only; the test homes were not used.
+
+| | First try | Within 8 | Within 16 | Within 32 | Target |
+|---|---|---|---|---|---|
+| 1. Number of rooms, up to 18 rooms (425) | 41.4 % (176) | 90.4 % (384) | – | **99.1 %** [97.6, 99.6] (421) | 95 % |
+| 2. Chosen rooms (200) | 12.0 % (24) | 60.0 % (120) | 77.5 % (155) | **92.5 %** [88.0, 95.4] (185) | 90 % |
+
+- All 185 delivered wishes have exactly the rooms asked for. By size: up to 8 rooms 42 of 42, 9–11 rooms 110 of 115, 12 or more 33 of 43.
+- All 432 requests of check 1: 98.1 % within 32 tries (424).
+- **The first try depends a lot on the seeds, not on the new rule.** Same requests, first try: seed 140000 gives 178 of 425 with the old rules and
+  176 with the new ones; seed 130000 gives 141 and 139. So the size limit costs about 2 homes in 425, and the first-try rate is best read as 33–42 %.
