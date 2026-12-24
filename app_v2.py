@@ -1,4 +1,5 @@
-"""Floor plan app, v2: area and rooms in; up to four checked floor plans with walls, doors, windows and a 3D model out.
+"""Floor plan app, v2: area and rooms in; up to four checked floor plans with walls, doors, windows a 3D model and a CAD
+drawing out; opens a plan in AutoCAD (or another CAD program) and Blender when they are installed.
 
     python app_v2.py                 # http://127.0.0.1:7861
     python app_v2.py --share         # also a temporary public link
@@ -11,6 +12,7 @@ Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained wei
 
 import argparse
 import shutil
+import subprocess
 import sys
 import time
 import warnings
@@ -24,6 +26,7 @@ import torch
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import draw_plan, room_names
+from src.v2.export import blender_program, cad_program, open_with, save_blend, save_dxf
 from src.v2.mesh import save_glb
 from src.v2.request import MAX_TRIES, several
 from src.v2.routes import HALL_ROOMS
@@ -106,23 +109,35 @@ def make(planner: Planner, area: float, rooms, seed, on_try=None) -> dict:
         shutil.rmtree(old)
     plans = []
     for k, r in enumerate(results, 1):
-        image, glb = out / f"plan_{k}.png", out / f"plan_{k}.glb"
+        image, glb, dxf = (out / f"plan_{k}.{kind}" for kind in ("png", "glb", "dxf"))
         draw_plan(r["plan"], r["groups"]).save(image)
         save_glb(r["plan"], r["groups"], glb)
-        plans.append({"image": str(image), "glb": str(glb), "checks": checks_markdown(r) + note, "rooms": room_table(r), "files": [str(image), str(glb)]})
+        save_dxf(r["plan"], r["groups"], dxf)
+        plans.append({"image": str(image), "glb": str(glb), "checks": checks_markdown(r) + note, "rooms": room_table(r), "files": [str(image), str(glb), str(dxf)],
+                      "blend": str(out / f"plan_{k}.blend"), "make": (r["plan"], r["groups"])})
     return {"plans": plans, "text": "", "status": status}
+
+
+def add_blend(p: dict) -> dict:
+    """The plan with its Blender file. Blender needs a few seconds, so the file is only made when someone asks for it."""
+    if p["blend"] not in p["files"]:
+        save_blend(*p["make"], Path(p["blend"]))
+        p["files"] = [*p["files"], p["blend"]]
+    return p
 
 
 EXTRAS = {"Dining room": "dining", "Utility room": "utility", "Garage": "garage"}
 BY_NUMBER, BY_ROOM = "Number of rooms", "Choose the rooms"
 
 
-def build_demo(planner: Planner) -> gr.Blocks:
+def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
+    """`local`: only people on this computer can open the page, so its buttons may start programs here (never with --share)."""
+    cad, blender = cad_program() if local else None, blender_program()
     low, high = planner.area_range
     limit = ChosenRoomsSampler.CHOICES
     with gr.Blocks(title="Floor plan generator") as demo:
         gr.Markdown("# Floor plan generator\nSay what you need and compare up to four plans. Every plan is checked, and redrawn if it fails a check.")
-        made = gr.State([])
+        made, at = gr.State([]), gr.State(0)
         with gr.Row():
             with gr.Column(scale=1, min_width=320):
                 area = gr.Slider(low, high, value=80, step=1, label="Inside area (m²)")
@@ -146,14 +161,18 @@ def build_demo(planner: Planner) -> gr.Blocks:
                 # not in a second tab: the 3D viewer stays blank when its tab is opened while the model is arriving
                 model3d = gr.Model3D(label="3D model (drag to turn, scroll to zoom)", clear_color=(0.96, 0.96, 0.97, 1.0), height=520,
                                      camera_position=(90, 28, None))
-                files = gr.Files(label="Downloads: drawing (.png) and 3D model (.glb)", interactive=False, visible=False)
-        shown = [image, model3d, checks, table, files]
+                files = gr.Files(label="Downloads: picture (.png), 3D model (.glb), CAD drawing (.dxf)", interactive=False, visible=False)
+                with gr.Row(visible=False) as programs:
+                    to_cad = gr.Button(f"Open in {Path(cad).stem}" if cad else "Open in AutoCAD", visible=cad is not None)
+                    to_blender = gr.Button("Open in Blender" if local else "Make a Blender file", visible=blender is not None)
+                said = gr.Markdown()
+        shown = [image, model3d, checks, table, files, programs, said, at]
 
         def show(plans: list[dict], k: int, text: str = ""):
             if not plans:
-                return None, None, text, gr.update(visible=False), gr.update(value=None, visible=False)
+                return None, None, text, gr.update(visible=False), gr.update(value=None, visible=False), gr.update(visible=False), "", 0
             p = plans[k]
-            return p["image"], p["glb"], p["checks"], gr.update(value=p["rooms"], visible=True), gr.update(value=p["files"], visible=True)
+            return p["image"], p["glb"], p["checks"], gr.update(value=p["rooms"], visible=True), gr.update(value=p["files"], visible=True), gr.update(visible=True), "", k
 
         def run(area_m2, how, n_beds, n_baths, n_closets, n_storage, more, room_count, seed_value, progress=gr.Progress()):
             wish = {"bedroom": int(n_beds), "bath": int(n_baths), "closet": int(n_closets), "storage": int(n_storage)} | {EXTRAS[x]: 1 for x in more}
@@ -166,9 +185,27 @@ def build_demo(planner: Planner) -> gr.Blocks:
         def choose(plans, event: gr.SelectData):
             return show(plans, event.index)
 
+        def open_cad(plans, k):
+            try:
+                open_with(cad, Path(next(f for f in plans[k]["files"] if f.endswith(".dxf"))))
+            except (OSError, subprocess.SubprocessError) as e:
+                return f"{Path(cad).stem} could not open the drawing ({e}). You can download the .dxf file and open it yourself."
+            return f"Opened plan {k + 1} in {Path(cad).stem}."
+
+        def open_blender(plans, k):
+            try:
+                p = add_blend(plans[k])
+                if local:
+                    open_with(blender, Path(p["blend"]))
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                return plans, gr.update(), f"That did not work: {e}"
+            return plans, gr.update(value=p["files"]), f"Opened plan {k + 1} in Blender." if local else "The Blender file is in the downloads."
+
         mode.change(lambda how: (gr.update(visible=how == BY_ROOM), gr.update(visible=how == BY_NUMBER)), mode, [pick, count])
         button.click(run, [area, mode, beds, baths, closets, storage, extras, rooms, seed], [made, gallery, status, *shown])
         gallery.select(choose, made, shown)
+        to_cad.click(open_cad, [made, at], said)
+        to_blender.click(open_blender, [made, at], [made, files, said])
     return demo
 
 
@@ -188,7 +225,7 @@ def main(argv=None) -> int:
     planner = Planner(args.ckpt, args.device)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"ready on {planner.device}")
-    build_demo(planner).launch(server_name="127.0.0.1", server_port=args.port, share=args.share, allowed_paths=[str(OUTPUT_DIR)])
+    build_demo(planner, local=not args.share).launch(server_name="127.0.0.1", server_port=args.port, share=args.share, allowed_paths=[str(OUTPUT_DIR)])
     return 0
 
 
