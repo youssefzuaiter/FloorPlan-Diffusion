@@ -316,6 +316,26 @@ Development runs on 100 made-up wishes (seed 1): 91 within 32 tries before the s
 - **The first try depends a lot on the seeds, not on the new rule.** Same requests, first try: seed 140000 gives 178 of 425 with the old rules and
   176 with the new ones; seed 130000 gives 141 and 139. So the size limit costs about 2 homes in 425, and the first-try rate is best read as 33–42 %.
 
+## Smaller halls, and no bathroom behind a bathroom (24 December 2026)
+
+**The problem.** Four plans for the same request (110 m², 3 bedrooms, 2 bathrooms) all had a hall of about 20 m², and in two of them one bathroom could only be reached
+through the other. On 180 development requests (90 wishes, 90 validation homes, seed 500000, 12 tries) this was common:
+
+| | Real training homes | Delivered plans, old rules |
+|---|---|---|
+| All halls together, share of the home (median) | 12.1 % | 16 % |
+| Homes with 2 or more bathrooms: one opens only from another | 95 of 1,135 (8 %) | 24 of 62 (39 %) |
+
+**New rules** (`src/v2/routes.py`). A further bathroom opens from a hall or a bedroom, never only from another bathroom. All halls together take at most 16 % of the
+home (`HALL_SHARE`; before, 25 % for each hall), in homes with 5 or more rooms. The room lists given to the model have at most 14 % (`HALL_ASK`), because
+halls come out larger than asked. The limits were chosen on the development requests: a limit alone rejects many plans, asking for smaller halls wins them back.
+In real homes the halls take more than 16 % in more than one of five, so this is a choice of taste, not a rule every home follows.
+
+**Registered before measuring, new seeds:**
+1. Number of rooms, the 425 validation requests with up to 18 rooms, seed 330000: **at least 95 %** within 32 tries.
+2. Chosen rooms, 200 new made-up wishes, seed 340000: **at least 90 %** within 32 tries.
+3. In the plans of both checks: no bathroom that opens only from another bathroom, and a median hall share of **at most 14 %**.
+
 ## Filling a building outline (started 24 December 2026)
 
 **Goal:** the user gives the outside shape of a building, and every plan fills exactly that shape. This needs training: until now the model never saw an outline.
