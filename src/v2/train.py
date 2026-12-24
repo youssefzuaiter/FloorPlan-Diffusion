@@ -114,6 +114,7 @@ def main() -> int:
     ap.add_argument("--run", type=Path, required=True)
     ap.add_argument("--data", type=Path, default=Path("data/processed/v2/floors.jsonl"))
     ap.add_argument("--steps", type=int, default=50000)
+    ap.add_argument("--until", type=int, help="pause at this step, to check the model; run again without it to go on to --steps")
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--warmup", type=int, default=1000)
@@ -191,10 +192,10 @@ def main() -> int:
         save_ckpt(run / f"step_{step:06d}.pt", {"ema": state["ema"], "config": state["config"], "step": step})
         save_ckpt(latest, state)
 
-    t0, running = time.monotonic(), []
-    while step < args.steps:
+    t0, running, end = time.monotonic(), [], min(args.steps, args.until or args.steps)
+    while step < end:
         for batch in loader:
-            if step >= args.steps:
+            if step >= end:
                 break
             for g in opt.param_groups:
                 g["lr"] = lr_at(step)
@@ -211,7 +212,7 @@ def main() -> int:
             running.append(loss.item())
             step += 1
 
-            if step % args.eval_every == 0 or step == args.steps:
+            if step % args.eval_every == 0 or step == end:
                 ema.eval()
                 g = torch.Generator().manual_seed(0)
                 vl = []
@@ -223,7 +224,7 @@ def main() -> int:
                 running = []
                 append_log(log, rec)
                 print(json.dumps(rec), flush=True)
-            if step % args.ckpt_every == 0 or step == args.steps:
+            if step % args.ckpt_every == 0 or step == end:
                 checkpoint()
                 if (run / "STOP").exists():
                     print(f"STOP file found, stopped at step {step}", flush=True)
