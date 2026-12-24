@@ -336,6 +336,28 @@ In real homes the halls take more than 16 % in more than one of five, so this is
 2. Chosen rooms, 200 new made-up wishes, seed 340000: **at least 90 %** within 32 tries.
 3. In the plans of both checks: no bathroom that opens only from another bathroom, and a median hall share of **at most 14 %**.
 
+**Results (24 December 2026): target 2 missed, so this is not merged yet.**
+
+| | First try | Within 8 | Within 16 | Within 32 | Target | |
+|---|---|---|---|---|---|---|
+| 1. Number of rooms, up to 18 rooms (425) | 31.3 % (133) | 80.2 % (341) | 90.8 % (386) | **96.7 %** (411) | 95 % | met |
+| 2. Chosen rooms (200) | 8.5 % (17) | 47.5 % (95) | 65.0 % (130) | **84.0 %** (168) | 90 % | **missed** |
+| 3. Halls (median share) / only behind another bathroom | | | | 13.0 % / none | 14 % / none | met |
+
+- The loss is real, not the seeds: the old rules answer 181 of the same 200 wishes (90.5 %). By size, new against old: up to 8 rooms 42 and 44 of 44,
+  9–11 rooms 95 and 105 of 112, 12 or more 31 and 32 of 44.
+- What costs plans (development, 90 wishes, seed 500000, 32 tries, the same drawings for every row, so 1 point is about 1 wish):
+
+| Bathroom rule | Halls at most | Within 32 | Median hall share |
+|---|---|---|---|
+| old | 25 % | 95.6 % | 16.0 % |
+| new | 25 % | 93.3 % | 15.7 % |
+| new | 20 % | 92.2 % | 15.1 % |
+| new | 18 % | 92.2 % | 14.4 % |
+| new | 16 % | 91.1 % | 14.0 % |
+
+  Both rules cost about 2 points each. Next idea: look for a plan with a small hall first, and accept a larger one only when there is none.
+
 ## Filling a building outline (started 24 December 2026)
 
 **Goal:** the user gives the outside shape of a building, and every plan fills exactly that shape. This needs training: until now the model never saw an outline.
