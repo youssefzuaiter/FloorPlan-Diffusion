@@ -45,7 +45,7 @@ def test_a_separate_bedroom_is_rejected_but_a_separate_garage_gets_its_own_door(
     rooms = [rect(0, 0, 5, 5), rect(9, 0, 4, 5)]
     bad = build_plan(rooms, g("living", "bedroom"), 45.0)
     assert not bad["ok"] and bad["why"] == "room not reachable" and bad["unreached"] == [1]
-    good = build_plan(rooms, g("living", "garage"), 45.0)
+    good = build_plan(rooms, g("living", "garage"), 45.0, rename=False)  # as drawn; otherwise it is moved against the home
     assert good["ok"] and sorted(e["room"] for e in good["entrances"]) == [0, 1]
 
 
@@ -206,3 +206,48 @@ def test_rooms_that_miss_the_outline_are_not_stretched_into_it():
     half = [np.array(r) * [0.5, 1] for r in FILLS]
     assert off_outline(half, OUTER) > ACCEPT_OUTLINE_SHARE and finish(program, half, 60.0, OUTER) is None
     assert off_outline(FILLS, OUTER) < ACCEPT_OUTLINE_SHARE
+
+
+# A hall with everything around it, and room for a storage room next to it
+HOUSE = [rect(4, 0, 1.5, 6), rect(0, 0, 4, 6), rect(5.5, 0, 4, 3), rect(5.5, 3, 4, 3), rect(3.5, 6, 2, 2)]
+HOUSE_ROOMS = ("entry", "living", "kitchen", "bedroom", "bath")
+
+
+def test_a_detached_storage_room_is_pushed_against_the_home():
+    names = g(*HOUSE_ROOMS, "storage")
+    plan = build_plan(HOUSE + [rect(10.4, 1, 2, 2)], names, 65.0)  # 0.9 m away
+    assert plan["complete"] and plan["joined"] and plan["outer"].geom_type == "Polygon"
+    assert sorted(plan["groups"]) == sorted(names) and plan["area_m2"] == pytest.approx(65, rel=0.02)
+    assert not build_plan(HOUSE + [rect(10.4, 1, 2, 2)], names, 65.0, rename=False)["complete"]
+    # a bedroom that stands apart is a mistake in the drawing: nothing is moved, and the plan is not used
+    assert not build_plan(HOUSE + [rect(10.4, 1, 3, 3)], g(*HOUSE_ROOMS, "bedroom"), 70.0)["complete"]
+
+
+def test_a_storage_room_behind_a_bedroom_gets_its_own_door_from_outside():
+    names = g(*HOUSE_ROOMS, "storage")
+    plan = build_plan(HOUSE + [rect(9.5, 3.5, 2, 2)], names, 65.0, rename=False)  # it only touches the bedroom
+    assert plan["complete"] and [e["room"] for e in plan["entrances"]] == [0, 5]
+    assert all(5 not in d["rooms"] for d in plan["doors"])
+    # a closet there opens from the bedroom, as usual
+    plan = build_plan(HOUSE + [rect(9.5, 3.5, 2, 2)], g(*HOUSE_ROOMS, "closet"), 65.0, rename=False)
+    assert plan["complete"] and any(set(d["rooms"]) == {3, 5} for d in plan["doors"]) and len(plan["entrances"]) == 1
+
+
+def test_a_plan_with_a_large_hall_is_only_used_when_there_is_no_other(monkeypatch):
+    import src.v2.request as R
+    small = HOUSE
+    large = [rect(4, 0, 2.6, 6), rect(0, 0, 4, 6), rect(6.6, 0, 4, 3), rect(6.6, 3, 4, 3), rect(4, 6, 2, 2)]
+    types = [{"group": k} for k in g(*HOUSE_ROOMS)]
+
+    class Lists:
+        def sample(self, area, n):
+            return {"rooms": types}
+
+    monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [large, small, large][:len(programs)])
+    one = R.fulfil(None, [(62.0, 5)], Lists(), max_tries=3, ahead=3)[0]
+    assert one["tries"] == 2 and not one["plan"]["wide_hall"]
+    assert [r["tries"] for r in R.several(None, Lists(), 62.0, 5, 4, 3, ahead=3)] == [2]
+    monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [large] * len(programs))
+    one = R.fulfil(None, [(62.0, 5)], Lists(), max_tries=3, ahead=3)[0]
+    assert one["tries"] == 3 and one["plan"]["wide_hall"] and 0.16 < one["plan"]["halls"] <= 0.25
+    assert all(r["plan"]["wide_hall"] for r in R.several(None, Lists(), 62.0, 5, 4, 3, ahead=3))

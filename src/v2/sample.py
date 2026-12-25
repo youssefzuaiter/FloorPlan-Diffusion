@@ -29,7 +29,7 @@ from shapely.validation import make_valid
 from src.v2.data import GROUPS, MAX_CORNERS, MIN_ROOM_M2
 from src.v2.dataset import COORD_SCALE, encode, load_floors
 from src.v2.model import CornerDenoiser, ModelConfig
-from src.v2.routes import HALL_ROOMS, SMALL_HOME, odd_sizes
+from src.v2.routes import HALL_ASK, HALL_ROOMS, SMALL_HOME, odd_sizes
 
 
 # ----------------------------------------------------------------------------------------- room program
@@ -80,7 +80,7 @@ class RoomProgramSampler:
             rooms = sorted(pool[i]["rooms"], key=lambda r: -r["area_m2"])[:n] if size > n else pool[i]["rooms"]
             scale = area / sum(r["area_m2"] for r in rooms)
             sizes = [r["area_m2"] * scale for r in rooms]
-            if not self.hall or not odd_sizes([GROUPS[r["group"]] for r in rooms], sizes, [math.inf] * n):
+            if not self.hall or not odd_sizes([GROUPS[r["group"]] for r in rooms], sizes, [math.inf] * n, HALL_ASK):
                 lists.append((pool[i], rooms, sizes))
             if len(lists) == k:
                 break
@@ -148,7 +148,7 @@ class ChosenRoomsSampler:
             made = {"area_m2": area, "donor": home["plan"] + "/" + home["floor"],
                     "rooms": [{"group": r["group"], "type": r["type"], "area_m2": r["area_m2"] * scale, "corners": [[0.0, 0.0]] * len(r["corners"])} for r in rooms]}
             spare = spare or made
-            if not odd_sizes([GROUPS[r["group"]] for r in made["rooms"]], [r["area_m2"] for r in made["rooms"]], [math.inf] * len(rooms)):
+            if not odd_sizes([GROUPS[r["group"]] for r in made["rooms"]], [r["area_m2"] for r in made["rooms"]], [math.inf] * len(rooms), HALL_ASK):
                 lists.append(made)
             if len(lists) == k:
                 break
