@@ -9,7 +9,7 @@ from src.v2.build import HALL_WIDTH, build_plan, pinched
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import room_names
-from src.v2.routes import front_door, neighbours, odd_sizes, off_hall
+from src.v2.routes import HALL_ASK, front_door, neighbours, odd_sizes, off_hall
 from src.v2.sample import RoomProgramSampler
 
 
@@ -48,6 +48,14 @@ def test_a_second_bathroom_may_be_inside_a_bedroom_and_small_homes_need_no_hall(
     assert off_hall(["living", "bedroom", "bath"], 0, {1: 0, 2: 0}) == []
 
 
+def test_no_bathroom_is_reached_only_through_another_bathroom():
+    assert off_hall(HOME + ["bath"], 0, {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 4}) == [6]
+    assert off_hall(["living", "kitchen", "bath", "bath"], 0, {1: 0, 2: 0, 3: 2}) == [3]
+    links = [(0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (4, 6), (3, 6)]  # the second bathroom touches the first one and the bedroom
+    _, _, prev, _ = front_door(range(7), neighbours(range(7), links, HOME + ["bath"]), {0}, HOME + ["bath"])
+    assert prev[6] == 3
+
+
 def test_in_a_small_home_the_bathroom_does_not_open_only_from_the_kitchen():
     four = ["living", "kitchen", "bedroom", "bath"]
     assert off_hall(four, 0, {1: 0, 2: 0, 3: 1}) == [3] and off_hall(four, 0, {1: 0, 2: 1, 3: 0}) == [2]
@@ -73,23 +81,24 @@ def test_a_bedroom_door_goes_to_the_hall_when_it_touches_both_hall_and_living_ro
 def test_tiny_living_rooms_and_huge_halls_are_odd_but_a_small_toilet_is_fine():
     wide = [3.0] * 6
     assert odd_sizes(HOME, [8, 18, 9, 11, 4, 2], wide) == []
-    assert odd_sizes(HOME, [8, 2.7, 9, 11, 4, 2], wide) == [1]
+    assert odd_sizes(HOME, [5, 2.7, 9, 11, 4, 2], wide) == [1]
     assert odd_sizes(HOME, [30, 18, 9, 11, 4, 2], wide) == [0]
     assert odd_sizes(HOME + ["bath"], [8, 18, 9, 11, 4, 2, 1.4], wide + [0.9]) == []
+    assert odd_sizes(HOME + ["entry"], [6, 18, 9, 11, 4, 2, 5], wide + [2.0]) == [0]  # two halls that are too large together
 
 
 # A hall with a bathroom, bedroom, living room and kitchen around it
-AROUND = [rect(4, 0, 2, 6), rect(0, 0, 4, 6), rect(6, 0, 4, 3), rect(6, 3, 4, 3), rect(4, 6, 2, 2)]
+AROUND = [rect(4, 0, 1.5, 6), rect(0, 0, 4, 6), rect(5.5, 0, 4, 3), rect(5.5, 3, 4, 3), rect(3.5, 6, 2, 2)]
 
 
 def test_names_are_swapped_until_the_home_makes_sense():
-    good = build_plan(AROUND, g("entry", "living", "kitchen", "bedroom", "bath"), 64.0)
+    good = build_plan(AROUND, g("entry", "living", "kitchen", "bedroom", "bath"), 61.0)
     assert good["complete"] and good["take"] == [0, 1, 2, 3, 4]
     # the same shapes with hall and bathroom called the wrong way round
-    fixed = build_plan(AROUND, g("bath", "living", "kitchen", "bedroom", "entry"), 64.0)
+    fixed = build_plan(AROUND, g("bath", "living", "kitchen", "bedroom", "entry"), 61.0)
     assert fixed["complete"] and fixed["groups"][0] == g("entry")[0] and fixed["groups"][4] == g("bath")[0]
     assert sorted(fixed["groups"]) == sorted(g("bath", "living", "kitchen", "bedroom", "entry"))
-    assert not build_plan(AROUND, g("bath", "living", "kitchen", "bedroom", "entry"), 64.0, rename=False)["complete"]
+    assert not build_plan(AROUND, g("bath", "living", "kitchen", "bedroom", "entry"), 61.0, rename=False)["complete"]
 
 
 def test_a_hall_is_extended_to_a_bedroom_it_does_not_reach():
@@ -148,6 +157,7 @@ def test_chosen_rooms_are_exactly_the_rooms_in_the_list():
             halls = have.pop("entry")
             assert 1 <= halls <= 2 and have == Counter({k: v for k, v in chosen.full_wish(wish).items() if v})
             assert sum(r["area_m2"] for r in p["rooms"]) == pytest.approx(area)
+            assert sum(r["area_m2"] for r in p["rooms"] if r["group"] == g("entry")[0]) <= HALL_ASK * area + 1e-6
         low, high = chosen.usual_area(wish)
         assert 20 < low < high < 300
     for wrong in ({"bedroom": 9}, {"pool": 1}, {"bath": 0}, {"bedroom": 0, "bath": 1}):
@@ -157,5 +167,5 @@ def test_chosen_rooms_are_exactly_the_rooms_in_the_list():
 
 def test_a_bathroom_or_closet_is_never_as_large_as_a_living_room():
     names, wide = ["living", "bedroom", "entry", "kitchen", "bath", "closet"], [3.0] * 6
-    assert odd_sizes(names, [23, 14, 11, 7, 4, 3], wide) == []
-    assert odd_sizes(names, [23, 14, 11, 7, 4, 19], wide) == [5] and odd_sizes(names, [23, 14, 20, 12, 52, 3], wide) == [4]
+    assert odd_sizes(names, [23, 14, 8, 7, 4, 3], wide) == []
+    assert odd_sizes(names, [23, 14, 8, 7, 4, 19], wide) == [5] and odd_sizes(names, [23, 14, 16, 12, 52, 3], wide) == [4]

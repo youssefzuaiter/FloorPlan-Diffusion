@@ -53,7 +53,9 @@ def fulfil(model, requests: list[tuple[float, int]], sampler: RoomProgramSampler
     came from. `asked` = the room groups given to the model, `groups` = what the finished rooms are. on_try(t) is called
     before try t (from 1). `ahead` plans are drawn at the same time for every request: four take about as long as one.
 
-    `tries` is None and `plan` is None when no plan passed within max_tries; nothing weaker is returned silently."""
+    A plan with a wide hall (`wide_hall`) passes too, but only counts when max_tries drawings give nothing better: `tries` is
+    then max_tries. `tries` is None and `plan` is None when no plan passed; nothing weaker is returned silently."""
+    spare = {}
     out = [{"area": a, "rooms": n, "tries": None, "plan": None} for a, n in requests]
     for t in range(0, max_tries, ahead):
         todo = [i for i, r in enumerate(out) if r["tries"] is None]
@@ -67,16 +69,23 @@ def fulfil(model, requests: list[tuple[float, int]], sampler: RoomProgramSampler
                 if out[i]["tries"] is not None:
                     continue  # an earlier one of the plans drawn together passed
                 if done := finish(p, rooms, requests[i][0]):
-                    out[i] |= {"tries": k} | done
+                    if done["plan"]["wide_hall"]:
+                        spare.setdefault(i, done)
+                    else:
+                        out[i] |= {"tries": k} | done
+    for i, done in spare.items():
+        if out[i]["tries"] is None:
+            out[i] |= {"tries": max_tries} | done
     return out
 
 
 def several(model, sampler, area: float | None, rooms, want: int = 4, max_tries: int = MAX_TRIES, seed: int = 0, device: str = "cpu",
             on_try=None, ahead: int = 8, outer: Polygon | None = None) -> list[dict]:
     """Up to `want` different plans for one request, in the order they were drawn. Each one passes every rule.
+    Plans with a wide hall (`wide_hall`) are only returned when there is no other.
 
     With `outer` (the outside of a building, around (0, 0)), every plan fills it, and the area follows from it."""
-    found, given = [], {}
+    found, wide, given = [], [], {}
     if outer is not None:
         inner = inside_of(outer)
         area, given = ROOMS_SHARE * inner.area, {"outline": ring(inner).tolist()}
@@ -86,7 +95,7 @@ def several(model, sampler, area: float | None, rooms, want: int = 4, max_tries:
         programs = [sampler.sample(area, rooms) | given for _ in range(min(ahead, max_tries - t))]
         for k, (p, drawn) in enumerate(zip(programs, generate(model, programs, seed=seed + 1000 * t, device=device)), t + 1):
             if done := finish(p, drawn, area, outer):
-                found.append({"area": area, "rooms": len(p["rooms"]), "tries": k} | done)
+                (wide if done["plan"]["wide_hall"] else found).append({"area": area, "rooms": len(p["rooms"]), "tries": k} | done)
         if len(found) >= want:
             break
-    return found[:want]
+    return (found or wide)[:want]

@@ -316,6 +316,78 @@ Development runs on 100 made-up wishes (seed 1): 91 within 32 tries before the s
 - **The first try depends a lot on the seeds, not on the new rule.** Same requests, first try: seed 140000 gives 178 of 425 with the old rules and
   176 with the new ones; seed 130000 gives 141 and 139. So the size limit costs about 2 homes in 425, and the first-try rate is best read as 33–42 %.
 
+## Smaller halls, and no bathroom behind a bathroom (24 December 2026)
+
+**The problem.** Four plans for the same request (110 m², 3 bedrooms, 2 bathrooms) all had a hall of about 20 m², and in two of them one bathroom could only be reached
+through the other. On 180 development requests (90 wishes, 90 validation homes, seed 500000, 12 tries) this was common:
+
+| | Real training homes | Delivered plans, old rules |
+|---|---|---|
+| All halls together, share of the home (median) | 12.1 % | 16 % |
+| Homes with 2 or more bathrooms: one opens only from another | 95 of 1,135 (8 %) | 24 of 62 (39 %) |
+
+**New rules** (`src/v2/routes.py`). A further bathroom opens from a hall or a bedroom, never only from another bathroom. All halls together take at most 16 % of the
+home (`HALL_SHARE`; before, 25 % for each hall), in homes with 5 or more rooms. The room lists given to the model have at most 14 % (`HALL_ASK`), because
+halls come out larger than asked. The limits were chosen on the development requests: a limit alone rejects many plans, asking for smaller halls wins them back.
+In real homes the halls take more than 16 % in more than one of five, so this is a choice of taste, not a rule every home follows.
+
+**Registered before measuring, new seeds:**
+1. Number of rooms, the 425 validation requests with up to 18 rooms, seed 330000: **at least 95 %** within 32 tries.
+2. Chosen rooms, 200 new made-up wishes, seed 340000: **at least 90 %** within 32 tries.
+3. In the plans of both checks: no bathroom that opens only from another bathroom, and a median hall share of **at most 14 %**.
+
+**Results of the first check (24 December 2026): target 2 missed, so it was not merged.**
+
+| | First try | Within 8 | Within 16 | Within 32 | Target | |
+|---|---|---|---|---|---|---|
+| 1. Number of rooms, up to 18 rooms (425) | 31.3 % (133) | 80.2 % (341) | 90.8 % (386) | **96.7 %** (411) | 95 % | met |
+| 2. Chosen rooms (200) | 8.5 % (17) | 47.5 % (95) | 65.0 % (130) | **84.0 %** (168) | 90 % | **missed** |
+| 3. Halls (median share) / only behind another bathroom | | | | 13.0 % / none | 14 % / none | met |
+
+- The loss is real, not the seeds: the old rules answer 181 of the same 200 wishes (90.5 %). By size, new against old: up to 8 rooms 42 and 44 of 44,
+  9–11 rooms 95 and 105 of 112, 12 or more 31 and 32 of 44.
+- What costs plans (development, 90 wishes, seed 500000, 32 tries, the same drawings for every row, so 1 point is about 1 wish):
+
+| Bathroom rule | Halls at most | Within 32 | Median hall share |
+|---|---|---|---|
+| old | 25 % | 95.6 % | 16.0 % |
+| new | 25 % | 93.3 % | 15.7 % |
+| new | 20 % | 92.2 % | 15.1 % |
+| new | 18 % | 92.2 % | 14.4 % |
+| new | 16 % | 91.1 % | 14.0 % |
+
+  Both rules cost about 2 points each.
+
+**Winning the plans back** (development, 150 new wishes, seed 520000, 32 tries, 4,800 drawings; none of these wishes is used in a check). Counting why drawings fail
+showed a larger loss that has nothing to do with halls: 5.8 % of the first 1,200 drawings fail only because the building is in two pieces, and nearly all of those are
+good homes with a storage room drawn a little apart (median gap 0.5 m). For comparison, 11 % of the drawings pass. Three changes:
+- A detached storage room, utility room or garage is moved against the home, with most of a side touching, and everything is checked again (`moved_against`).
+- One of these rooms that could only open from a bedroom or bathroom gets its own door from outside instead.
+- A plan whose halls take 16–25 % (`HALL_MOST`) is kept in reserve, and only given when 32 tries bring nothing with smaller halls. The app says so.
+
+| The same 4,800 drawings | Within 8 | Within 16 | Within 32 | With the reserve |
+|---|---|---|---|---|
+| Rules that missed the target | 40.0 % | 62.0 % | 82.7 % | – |
+| With the three changes | 60.7 % | 81.3 % | 90.7 % | **94.7 %** |
+
+**Registered before measuring, second check, new seeds** (a plan from the reserve counts, and is also reported separately):
+1. Number of rooms, the 425 validation requests with up to 18 rooms, seed 350000: **at least 95 %** within 32 tries.
+2. Chosen rooms, 200 new made-up wishes, seed 360000: **at least 90 %** within 32 tries.
+3. In the plans of both checks: no bathroom that opens only from another bathroom, a median hall share of **at most 14 %**, and **at most 10 %** of the plans from the reserve.
+
+**Results of the second check (24 December 2026, commit `e9e2120`): all targets met.** Validation homes and made-up wishes only; the test homes were not used.
+
+| | First try | Within 8 | Within 16 | Within 32 | Target |
+|---|---|---|---|---|---|
+| 1. Number of rooms, up to 18 rooms (425) | 39.5 % (168) | 87.3 % (371) | 94.4 % (401) | **98.1 %** [96.3, 99.0] (417) | 95 % |
+| 2. Chosen rooms (200) | 13.0 % (26) | 61.5 % (123) | 81.0 % (162) | **97.0 %** [93.6, 98.6] (194) | 90 % |
+
+- 3. A bathroom that opens only from another: 0 of 196 plans with several. Median hall share 13.0 % (90th percentile 15–16 %). From the reserve: 13 of 611 plans (2.1 %).
+- Without the reserve: 416 of 425 (97.9 %) and 182 of 200 (91.0 %), so both targets would also be met with small halls only.
+- All 194 delivered wishes have exactly the rooms asked for. By size: up to 8 rooms 49 of 49, 9–11 rooms 96 of 96, 12 or more 49 of 55.
+- All 432 requests of check 1: 96.8 % within 32 tries (418).
+- The Colab bundle for the outline training was made before these rules. The training is the same, but its evaluation uses the older rules, so the trained model has to be measured again with these.
+
 ## Filling a building outline (started 24 December 2026)
 
 **Goal:** the user gives the outside shape of a building, and every plan fills exactly that shape. This needs training: until now the model never saw an outline.

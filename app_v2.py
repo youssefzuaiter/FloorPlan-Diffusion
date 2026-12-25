@@ -80,11 +80,13 @@ def checks_markdown(result: dict) -> str:
             ("Inside area, without walls", f"{plan['area_m2']:.1f} m² of {result['area']:.0f} m²"),
             ("Every room can be reached", f"{doors} inside door{'s' * (doors != 1)}, {outside} outside door{'s' * (outside != 1)}"),
             *([("Front door, living room, every bedroom and a bathroom open from a hall", "yes")] if n >= HALL_ROOMS else []),
+            *([("Halls, share of the home", f"{100 * plan['halls']:.0f} %" + (", more than usual" if plan["wide_hall"] else ""))] if n >= HALL_ROOMS else []),
             ("No main room behind a bathroom, closet or storage room", "yes"),
             ("Clear 70 cm path to every main room, bedroom and bathroom", "yes"),
             ("Window in every living room and bedroom", f"{windows} window{'s' * (windows != 1)}")]
     tries = "the first try" if result["tries"] == 1 else f"try {result['tries']}"
-    return "\n".join([f"### All checks passed on {tries}", "", "| Check | Result |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows])
+    title = f"All checks passed on {tries}" if not plan["wide_hall"] else f"Large hall: {MAX_TRIES} tries gave no plan with a smaller one"
+    return "\n".join([f"### {title}", "", "| Check | Result |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows])
 
 
 def room_table(result: dict) -> list[list]:
@@ -105,7 +107,7 @@ def outline_card(outer: Polygon, notes: list[str]) -> tuple[Image.Image, str]:
 def make(planner: Planner, area: float | None, rooms, seed, on_try=None, outer: Polygon | None = None) -> dict:
     """Everything the page shows for one request: {"plans": [one dict per plan], "text", "status"}."""
     rooms = rooms if isinstance(rooms, dict) else int(rooms)
-    seed = int(np.random.default_rng().integers(1, 1_000_000)) if seed in (None, "") else int(seed)
+    seed = int(seed or np.random.default_rng().integers(1, 1_000_000))  # the page turns an empty seed field into 0
     start = time.monotonic()
     if outer is not None:
         area = ROOMS_SHARE * inside_of(outer).area
@@ -148,6 +150,10 @@ EXTRAS = {"Dining room": "dining", "Utility room": "utility", "Garage": "garage"
 BY_NUMBER, BY_ROOM = "Number of rooms", "Choose the rooms"
 
 
+# With fewer than WANT plans, Gradio makes the pictures larger than the row and cuts them off: always leave room for WANT.
+CSS = f"#plans .grid-container {{ grid-template-columns: repeat({WANT}, minmax(0, 1fr)) !important; }}"
+
+
 def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
     """`local`: only people on this computer can open the page, so its buttons may start programs here (never with --share)."""
     cad, blender = cad_program() if local else None, blender_program()
@@ -172,14 +178,14 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                 with gr.Group(visible=False) as count:
                     rooms = gr.Slider(1, MAX_ROOMS, value=8, step=1, label="Number of rooms", info="Halls, bathrooms and closets count as rooms")
                 with gr.Accordion("Repeat a result", open=False):
-                    seed = gr.Number(value=None, precision=0, label="Seed", info="Leave empty for new plans each time")
+                    seed = gr.Number(value=None, precision=0, label="Seed", info="Leave empty or 0 for new plans each time")
                 button = gr.Button("Draw plans", variant="primary")
                 checks = gr.Markdown()
                 table = gr.Dataframe(headers=["Room", "m²"], datatype=["str", "number"], interactive=False, label="Rooms", visible=False)
                 status = gr.Markdown()
             with gr.Column(scale=2, min_width=480):
                 gallery = gr.Gallery(label="Plans that passed every check: click one to open it", columns=WANT, rows=1, height=230, object_fit="contain",
-                                     allow_preview=False, interactive=False, visible=False)
+                                     allow_preview=False, interactive=False, visible=False, elem_id="plans")
                 image = gr.Image(type="filepath", interactive=False, label="Floor plan", height=600)
                 # not in a second tab: the 3D viewer stays blank when its tab is opened while the model is arriving
                 model3d = gr.Model3D(label="3D model (drag to turn, scroll to zoom)", clear_color=(0.96, 0.96, 0.97, 1.0), height=520,
@@ -261,7 +267,7 @@ def main(argv=None) -> int:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"ready on {planner.device}")
     build_demo(planner, local=not args.share).launch(server_name="127.0.0.1", server_port=args.port, share=args.share, allowed_paths=[str(OUTPUT_DIR)],
-                                                         max_file_size="10mb")
+                                                         max_file_size="10mb", css=CSS)
     return 0
 
 
