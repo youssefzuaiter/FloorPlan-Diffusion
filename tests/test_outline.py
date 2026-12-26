@@ -1,4 +1,9 @@
-"""Outlines: from training homes and from uploaded CAD drawings."""
+"""Outlines: from training homes, from uploaded CAD drawings and drawn on the page."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
 
 import ezdxf
 import numpy as np
@@ -12,7 +17,7 @@ from src.v2.data import GROUPS, MAX_CORNERS
 from src.v2.dataset import encode
 from src.v2.export import save_dxf
 from src.v2.model import CornerDenoiser, ModelConfig
-from src.v2.outline import OutlineError, outline_of, read_outline
+from src.v2.outline import OutlineError, drawn_outline, outline_of, read_outline
 
 G = [GROUPS.index(n) for n in ("living", "bedroom", "bath", "entry")]
 L = [(0, 0), (12, 0), (12, 5), (8, 5), (8, 9), (0, 9)]  # 92 m²
@@ -150,3 +155,43 @@ def test_half_precision_gives_numbers_also_for_homes_without_an_outline():
     m, b = small_model(outline=True), batch(HOME | {"outline": LONG}, HOME)
     with torch.autocast("cpu", dtype=torch.bfloat16):
         assert torch.isfinite(m(torch.randn(b["corners"].shape), torch.tensor([10, 990]), b)).all()
+
+
+# ------------------------------------------------------------------------------------------------ drawn on the page
+def test_a_drawn_building_is_centred_and_a_wrong_one_is_refused():
+    shape = drawn_outline([[-6, -4], [7.3, -4], [7.3, 1.45], [3, 1.45], [3, 4], [-6, 4]])
+    x0, y0, x1, y1 = shape.bounds
+    assert (x1 - x0, y1 - y0) == pytest.approx((13.3, 8.0)) and (x0 + x1, y0 + y1) == pytest.approx((0, 0), abs=0.002)
+    assert shape.area == pytest.approx(13.3 * 8 - 4.3 * 2.55, abs=0.01)
+    for corners, why in (([[0, 0], [8, 0], [8, 8]], "at least 4"), ("nonsense", "at least 4"), ([[0, 0], [8, 0], [8, float("nan")], [0, 8]], "at least 4"),
+                         ([[0, 0], [9, 0], [9, 9], [4, 9], [4, -3], [0, -3]], "crosses itself"), ([[0, 0], [9, 0], [12, 9], [0, 9]], "slanted"),
+                         ([[0, 0], [2, 0], [2, 2], [0, 2]], "between 15 and 400"), ([[0, 0], [30, 0], [30, 5], [0, 5]], "longest side")):
+        with pytest.raises(OutlineError, match=why):
+            drawn_outline(corners)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_board_only_makes_buildings_with_straight_walls_that_do_not_cross():
+    """The rules of src/v2/board.js, without a browser."""
+    code = (Path(__file__).parent.parent / "src/v2/board.js").read_text()
+    check = """
+    const element = {querySelector: () => null, addEventListener: () => {}};
+    globalThis.MutationObserver = class { observe() {} };
+    const run = new Function('element', 'trigger', CODE + `; return {set: p => { pts = p; }, added, finished, moved, resized, crosses};`)(element, () => {});
+    const draw = clicks => { run.set([]); let p = []; for (const c of clicks) { p = run.added(c) ?? p; run.set(p); } return p; };
+    const out = {};
+    out.snapped = draw([[-6.1, -4.2], [6.2, -3.1], [5.8, 1.1], [2.1, 0.6], [2.2, 3.9]]);
+    out.closed = run.finished();                                  // the last corner is added
+    out.longer = draw([[0, 0], [5, 0], [8, 0.2]]);                 // on along the same wall: no corner between
+    out.crossing = draw([[0, 0], [8, 0], [8, 6], [4, 6], [4, -3]]); // the last click would cross the first wall
+    const L = [[-6, -4], [6, -4], [6, 1], [2, 1], [2, 4], [-6, 4]];
+    run.set(L);
+    out.moved = run.moved(5, -7.3); out.through = run.moved(5, 2.5); out.typed = run.resized(1, 5.45); out.long = run.resized(1, 30);
+    out.unchanged = JSON.stringify(L) === '[[-6,-4],[6,-4],[6,1],[2,1],[2,4],[-6,4]]';
+    console.log(JSON.stringify(out));
+    """.replace("CODE", json.dumps(code))
+    out = json.loads(subprocess.run(["node", "-e", check], capture_output=True, text=True, check=True).stdout)
+    assert out["snapped"] == [[-6, -4], [6, -4], [6, 1], [2, 1], [2, 4]] and out["closed"] == [[-6, -4], [6, -4], [6, 1], [2, 1], [2, 4], [-6, 4]]
+    assert out["longer"] == [[0, 0], [8, 0]] and out["crossing"] == [[0, 0], [8, 0], [8, 6], [4, 6]]
+    assert out["moved"][0] == [-7.3, -4] and out["moved"][5] == [-7.3, 4] and out["typed"][2:4] == [[6, 1.45], [2, 1.45]]
+    assert out["through"] is None and out["long"] is None and out["unchanged"]

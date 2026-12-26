@@ -33,7 +33,7 @@ from src.v2.draw import draw_plan, frame, room_names
 from src.v2.export import blender_program, cad_program, open_with, save_blend, save_dxf
 from src.v2.furnish import furnish, in_words
 from src.v2.mesh import save_glb
-from src.v2.outline import OutlineError, read_outline, ring
+from src.v2.outline import OutlineError, drawn_outline, read_outline, ring
 from src.v2.request import MAX_TRIES, ROOMS_SHARE, inside_of, several
 from src.v2.routes import HALL_ROOMS
 from src.v2.sample import ChosenRoomsSampler, RoomProgramSampler, load_model
@@ -147,7 +147,7 @@ def make(planner: Planner, area: float | None, rooms, seed, on_try=None, outer: 
             draw_plan(r["plan"], r["groups"], pieces).save(files[furnished]["image"])
             save_glb(r["plan"], r["groups"], Path(files[furnished]["glb"]), pieces)
             save_dxf(r["plan"], r["groups"], Path(files[furnished]["dxf"]), pieces)
-        plans.append(describe(r, seed) | {"files": files, "note": note, "make": (r["plan"], r["groups"], r["furniture"]["items"])})
+        plans.append(describe(r, seed) | {"files": files, "note": note, "fills": outer is not None, "make": (r["plan"], r["groups"], r["furniture"]["items"])})
     seconds = time.monotonic() - start  # the whole wait, with furniture and files
     return {"plans": plans, "title": f"{len(plans)} plan{'s' * (len(plans) != 1)} in {seconds:.0f} seconds", "text": ""}
 
@@ -166,8 +166,9 @@ ROOMS = {k: (label, *ChosenRoomsSampler.CHOICES[k], start) for k, label, start i
     ("dining", "Dining room", 0), ("utility", "Utility room", 0), ("garage", "Garage", 0))}
 BY_AREA, BY_BUILDING = "By area", "From my building"
 BY_ROOM, BY_NUMBER = "Choose the rooms", "Just a number"
-ADD_IT = ("Add your building", "Upload the .dxf drawing of its outside, or choose the size by area.")
-DRAW_IT = "A .dxf drawing of the outside of the building: one closed line with right angles, on a layer called OUTLINE if there is more in the drawing."
+ADD_IT = ("Draw your building first", "Click its corners on the grid, upload a .dxf drawing, or choose the size by area.")
+DRAW_IT = ("Click the corners of your building on the grid, or upload a .dxf drawing of its outside: one closed line with right angles, "
+           "on a layer called OUTLINE if there is more in the drawing.")
 
 
 def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
@@ -186,6 +187,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                 with gr.Column(visible=False) as drawing:
                     upload = gr.File(show_label=False, file_types=[".dxf"], height=134, elem_id="upload")
                     read = gr.Markdown(DRAW_IT, elem_classes="hint")
+                    change = gr.Button("Change the building", visible=False, elem_id="change")
                 gr.HTML("<h2 class='ask'>Which rooms?</h2>")
                 mode = gr.Radio([BY_ROOM, BY_NUMBER], value=BY_ROOM, show_label=False, container=False, elem_classes="switch")
                 with gr.Column() as pick:
@@ -210,23 +212,31 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                 facts = gr.HTML(visible=False)
                 model3d = gr.Model3D(label="3D model: drag to turn, scroll to zoom", clear_color=(1.0, 1.0, 1.0, 1.0), height=480, camera_position=(90, 28, None),
                                      elem_id="model", visible=False)
-        shown = [sheet, model3d, facts, programs, *get, get_blend, said, at]
+        shown = [sheet, model3d, facts, programs, *get, get_blend, change, said, at]
 
         def show(plans: list[dict], k: int, full: bool, new: bool = False):
             p, files = plans[k], plans[k]["files"][full]
             return (page.plan_sheet(p, k, len(plans), new, full), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
-                    files["image"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), "", k)
+                    files["image"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), gr.update(visible=p["fills"]), "", k)
 
-        def nothing(area_m2, corners, title="", text=""):
+        def nothing(how, area_m2, corners, title="", text=""):
             """The sheet before there is a plan, or with the reason why there is none."""
-            outer = Polygon(corners) if corners else None
-            inside = area_m2 if outer is None else ROOMS_SHARE * inside_of(outer).area
-            return (page.empty_sheet(inside, outer, title, text), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False),
-                    None, None, None, gr.update(visible=False), "", 0)
+            return (page.board(corners, title, text) if how == BY_BUILDING else page.empty_sheet(area_m2, title, text), gr.update(visible=False), gr.update(visible=False),
+                    gr.update(visible=False), None, None, None, gr.update(visible=False), gr.update(visible=False), "", 0)
 
         def start_again(how, area_m2, corners):
-            first = ADD_IT if how == BY_BUILDING and not corners else ()
-            return gr.update(visible=how == BY_AREA), gr.update(visible=how == BY_BUILDING), [], gr.update(visible=False), *nothing(area_m2, corners if how == BY_BUILDING else None, *first)
+            return gr.update(visible=how == BY_AREA), gr.update(visible=how == BY_BUILDING), [], gr.update(visible=False), *nothing(how, area_m2, corners)
+
+        def drawn(event: gr.EventData):
+            """A building drawn or changed on the sheet. The sheet shows it already, so it is only replaced to say what is wrong."""
+            corners = event.outline
+            if not corners:
+                return None, DRAW_IT, None, gr.skip()
+            try:
+                outer = drawn_outline(corners)
+            except OutlineError as e:
+                return None, DRAW_IT, None, page.board(corners, "This building can't be used", str(e))
+            return ring(outer).tolist(), outline_text(outer, []), None, gr.skip()
 
         def take(file, area_m2):
             corners, text = None, DRAW_IT
@@ -236,17 +246,17 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                     corners, text = ring(outer).tolist(), outline_text(outer, notes)
                 except OutlineError as e:
                     text = f"**This drawing can't be used.** {e}"
-            return corners, text, [], gr.update(visible=False), *nothing(area_m2, corners)
+            return corners, text, [], gr.update(visible=False), *nothing(BY_BUILDING, area_m2, corners)
 
         def run(how_big, area_m2, corners, how, wanted, number, seed_value, full, progress=gr.Progress()):
             if how_big == BY_BUILDING and not corners:
-                return [], gr.update(visible=False), *nothing(area_m2, None, *ADD_IT)
+                return [], gr.update(visible=False), *nothing(how_big, area_m2, None, *ADD_IT)
             corners = corners if how_big == BY_BUILDING else None
             r = make(planner, area_m2, {k: int(v) for k, v in wanted.items()} if how == BY_ROOM else int(number["rooms"]), seed_value,
                      lambda t, found: progress((t - 1) / MAX_TRIES, desc=f"{found} of {WANT} plans found, drawing {AHEAD} more"),
                      Polygon(corners) if corners else None)
             if not r["plans"]:
-                return [], gr.update(visible=False), *nothing(area_m2, corners, r["title"], r["text"])
+                return [], gr.update(visible=False), *nothing(how_big, area_m2, corners, r["title"], r["text"])
             return r["plans"], gr.update(value=page.strip(r["plans"]), visible=True), *show(r["plans"], 0, full, new=True)
 
         def model_of(plans, k, full):
@@ -278,7 +288,10 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
 
         area.change(lambda a, plans: gr.skip() if plans else page.empty_sheet(a), [area, made], sheet, show_progress="hidden", trigger_mode="always_last")
         size.change(start_again, [size, area, building], [area, drawing, made, choice, *shown], show_progress="hidden")
-        upload.change(take, [upload, area], [building, read, made, choice, *shown], show_progress="hidden")
+        upload.upload(take, [upload, area], [building, read, made, choice, *shown], show_progress="hidden")
+        upload.clear(take, [upload, area], [building, read, made, choice, *shown], show_progress="hidden")
+        sheet.edit(drawn, None, [building, read, upload, sheet], show_progress="hidden", trigger_mode="always_last")
+        change.click(start_again, [size, area, building], [area, drawing, made, choice, *shown], show_progress="hidden")
         mode.change(lambda how: (gr.update(visible=how == BY_ROOM), gr.update(visible=how == BY_NUMBER)), mode, [pick, count], show_progress="hidden")
         button.click(None, js="() => { if (innerWidth <= 900) document.getElementById('sheet').scrollIntoView({block: 'start'}); }")
         button.click(run, [size, area, building, mode, wish, rooms, seed, furnished], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at, furnished], model3d, show_progress="hidden")

@@ -8,17 +8,20 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 from html import escape
 from pathlib import Path
 
 import gradio as gr
 from PIL import Image
-from shapely.geometry import Polygon, box
 
+from src.v2.build import WALL_OUT
 from src.v2.data import GROUPS
 from src.v2.draw import ENTRY, TINT
+from src.v2.request import ROOMS_SHARE
 
 BOARD, FILM, PAPER, INK, PENCIL, RULE, GREEN = "#cfdcd2", "#f1f5f0", "#ffffff", "#1d2b27", "#475950", "#a9bbaf", "#17493b"
+BOARD_M = (28.0, 17.0)  # the sheet to draw a building on
 SHEET_M = (20.0, 14.0)  # the empty sheet shows at least this much, in metres, so that homes look as large as they are
 
 
@@ -115,6 +118,23 @@ CSS = f"""
 .sheet .say {{ position: absolute; inset: auto 0 0 0 !important; width: auto !important; height: auto !important; padding: 16px 20px; background: #fff; border-top: 1.5px solid var(--ink); }}
 .sheet .say h3 {{ font: 700 21px/1.2 var(--din); margin: 0 0 4px; color: var(--ink); }}
 .sheet .say p {{ margin: 0; color: var(--ink); max-width: 68ch; }}
+.tip {{ display: flex; align-items: center; gap: 8px; padding: 9px 10px 9px 16px; border-bottom: 1.5px solid var(--ink); color: var(--ink); }}
+.tip span {{ flex: 1; }}
+.tip button {{ margin: 0; font: 600 14.5px/1 "IBM Plex Sans", system-ui; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--rule); background: #fff; color: var(--ink); cursor: pointer; }}
+.tip button:hover:not(:disabled) {{ border-color: var(--ink); }} .tip button:disabled {{ color: #7c8c84; cursor: default; }}
+.board {{ cursor: crosshair; }} .board.closed {{ cursor: default; }} .board:focus {{ outline: none; }}
+.board .solid {{ fill: #fff; stroke: var(--ink); stroke-width: .25; stroke-linejoin: miter; }}
+.board .done, .board .next {{ fill: none; stroke: var(--ink); stroke-width: .2; stroke-linejoin: round; stroke-linecap: round; }}
+.board .next {{ stroke: var(--green); stroke-width: .12; stroke-dasharray: .3 .25; }}
+.board .level {{ stroke: var(--green); stroke-width: .05; stroke-dasharray: .12 .16; }}
+.board circle {{ fill: var(--ink); }} .board .first {{ fill: #fff; stroke: var(--green); stroke-width: .12; }} .board .tip-at {{ fill: var(--green); }}
+.board text {{ font-family: var(--din); font-weight: 700; fill: var(--ink); }} .board .ink rect {{ fill: #fff; }}
+.board .grab {{ stroke: transparent; stroke-width: .6; touch-action: none; }} .board .grab:hover {{ stroke: rgb(23 73 59 / .3); }}
+.board .ns {{ cursor: ns-resize; }} .board .ew {{ cursor: ew-resize; }}
+.board .len {{ cursor: text; }} .board .len:hover rect, .board .len:focus-visible rect {{ stroke: var(--green); stroke-width: .06; }} .board .len:focus {{ outline: none; }}
+.sheet .drawing > .typed {{ inset: auto; width: 74px !important; height: 34px !important; transform: translate(-50%, -50%); font: 700 17px/1 var(--din); text-align: center; color: var(--ink);
+  background: #fff; border: 2px solid var(--green); border-radius: 5px; padding: 0; }}
+.sheet .drawing > .typed.no {{ border-color: var(--door); color: #a52c17; }}
 @media (prefers-reduced-motion: no-preference) {{
   .sheet.new .drawing > img {{ animation: ink .5s ease-out; }}
   @keyframes ink {{ from {{ clip-path: inset(0 100% 0 0); }} to {{ clip-path: inset(0); }} }}
@@ -217,25 +237,39 @@ def _block(cells: list[tuple[str, str]]) -> str:
     return '<dl class="titleblock">' + "".join(f"<div><dt>{escape(a)}</dt><dd>{escape(b)}</dd></div>" for a, b in cells) + "</dl>"
 
 
-def empty_sheet(area: float, outer: Polygon | None = None, title: str = "", text: str = "") -> str:
-    """Before there is a plan: the size of the home, or the uploaded building, true to scale. `title` and `text` say what went wrong."""
-    shape = outer or box(-(w := (area * 1.25) ** 0.5) / 2, -area / w / 2, w / 2, area / w / 2)
-    x0, y0, x1, y1 = shape.bounds
-    w, h = max(SHEET_M[0], x1 - x0 + 6), max(SHEET_M[1], y1 - y0 + 5)
-    left, top, size = (x0 + x1 - w) / 2, (y0 + y1 - h) / 2, 0.032 * w
-    corners = " ".join(f"{x:.2f},{y:.2f}" for x, y in shape.exterior.coords[:-1])
-    middle = shape.representative_point() if outer else shape.centroid
-    about = "" if outer else "about "
-    drawing = (f'<svg class="home" viewBox="{left:.2f} {top:.2f} {w:.2f} {h:.2f}" preserveAspectRatio="xMidYMid meet" role="img" '
-               f'aria-label="A home of {area:.0f} square metres, {about}{x1 - x0:.1f} by {y1 - y0:.1f} metres">'
-               f'<defs><pattern id="metre" width="1" height="1" patternUnits="userSpaceOnUse" x="{x0:.2f}" y="{y0:.2f}"><path d="M1 0H0V1" fill="none" stroke="#dfe8e1" stroke-width=".03"/></pattern></defs>'
-               f'<rect x="{left - w:.1f}" y="{top - h:.1f}" width="{3 * w:.1f}" height="{3 * h:.1f}" fill="url(#metre)"/>'
-               f'<polygon points="{corners}" fill="#fff" stroke="{INK}" stroke-width=".25" stroke-linejoin="miter"/>'
-               + _measure((x0, y0 - 1.4 * size), (x1, y0 - 1.4 * size), f"{x1 - x0:.1f} m", size) + _measure((x0 - 1.4 * size, y0), (x0 - 1.4 * size, y1), f"{y1 - y0:.1f} m", size)
-               + f'<text x="{middle.x:.2f}" y="{middle.y + .35 * size:.2f}" text-anchor="middle" font-size="{1.5 * size:.2f}" fill="{INK}" font-family="var(--din)" font-weight="700">{area:.0f} m²</text></svg>')
-    say = f'<div class="say" role="status"><h3>{escape(title)}</h3><p>{escape(text)}</p></div>' if title else ""
-    facts = [("Inside area", f"{area:.0f} m²"), ("Your building" if outer else "As a rectangle", f"{x1 - x0:.1f} × {y1 - y0:.1f} m"), ("One square", "1 × 1 m")]
-    return f'<figure class="sheet"><div class="edge"><div class="paper"><div class="drawing">{drawing}{say}</div></div>{_block(facts)}</div></figure>'
+def _grid(x: float, y: float) -> str:
+    """A square per metre, starting at (x, y), far beyond the edges of the sheet."""
+    return (f'<defs><pattern id="metre" width="1" height="1" patternUnits="userSpaceOnUse" x="{x:.2f}" y="{y:.2f}"><path d="M1 0H0V1" fill="none" stroke="#dfe8e1" stroke-width=".03"/></pattern></defs>'
+            '<rect x="-100" y="-100" width="200" height="200" fill="url(#metre)"/>')
+
+
+def _say(title: str, text: str) -> str:
+    return f'<div class="say" role="status"><h3>{escape(title)}</h3><p>{escape(text)}</p></div>' if title else ""
+
+
+def empty_sheet(area: float, title: str = "", text: str = "") -> str:
+    """Before there is a plan: the size of the home, true to scale. `title` and `text` say what went wrong."""
+    x, y = (w := (area * 1.25) ** 0.5) / 2, area / w / 2
+    w, h = max(SHEET_M[0], 2 * x + 6), max(SHEET_M[1], 2 * y + 5)
+    size = 0.032 * w
+    drawing = (f'<svg class="home" viewBox="{-w / 2:.2f} {-h / 2:.2f} {w:.2f} {h:.2f}" preserveAspectRatio="xMidYMid meet" role="img" '
+               f'aria-label="A home of {area:.0f} square metres, about {2 * x:.1f} by {2 * y:.1f} metres">{_grid(-x, -y)}'
+               f'<rect x="{-x:.2f}" y="{-y:.2f}" width="{2 * x:.2f}" height="{2 * y:.2f}" fill="#fff" stroke="{INK}" stroke-width=".25"/>'
+               + _measure((-x, -y - 1.4 * size), (x, -y - 1.4 * size), f"{2 * x:.1f} m", size) + _measure((-x - 1.4 * size, -y), (-x - 1.4 * size, y), f"{2 * y:.1f} m", size)
+               + f'<text x="0" y="{.35 * size:.2f}" text-anchor="middle" font-size="{1.5 * size:.2f}" fill="{INK}" font-family="var(--din)" font-weight="700">{area:.0f} m²</text></svg>')
+    facts = [("Inside area", f"{area:.0f} m²"), ("As a rectangle", f"{2 * x:.1f} × {2 * y:.1f} m"), ("One square", "1 × 1 m")]
+    return f'<figure class="sheet"><div class="edge"><div class="paper"><div class="drawing">{drawing}{_say(title, text)}</div></div>{_block(facts)}</div></figure>'
+
+
+def board(corners: list | None = None, title: str = "", text: str = "") -> str:
+    """A sheet to draw the building on (src/v2/board.js). `corners`: a building that is already there, to change it."""
+    w, h = BOARD_M
+    drawing = (f'<svg class="home board" viewBox="{-w / 2} {-h / 2} {w} {h}" preserveAspectRatio="xMidYMid meet" tabindex="0" role="application" '
+               f'aria-label="Grid to draw the building on. Move with the arrow keys, place a corner with Enter, take it back with Backspace." '
+               f'data-corners="{escape(json.dumps(corners or []))}" data-wide="{w}" data-high="{h}" data-wall="{WALL_OUT}" data-share="{ROOMS_SHARE}">{_grid(0, 0)}<g class="ink"></g></svg>')
+    tip = '<div class="tip"><span role="status"></span><button type="button" data-undo>Undo</button><button type="button" data-clear>Start again</button></div>'
+    facts = [("Inside area", "–"), ("Your building", "–"), ("One square", "1 × 1 m")]
+    return f'<figure class="sheet"><div class="edge">{tip}<div class="paper"><div class="drawing">{drawing}{_say(title, text)}</div></div>{_block(facts)}</div></figure>'
 
 
 def _picture(path: str, part: tuple | None = None) -> str:
@@ -286,7 +320,8 @@ STRIP_JS = """element.addEventListener('click', e => {
 
 SHEET_JS = """element.addEventListener('change', e => {
   if (e.target.matches('[data-furniture]')) trigger('select', {index: 0, value: {furniture: e.target.checked}});
-});"""
+});
+""" + (Path(__file__).parent / "board.js").read_text()
 
 
 def checks(p: dict) -> str:
