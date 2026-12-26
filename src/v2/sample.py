@@ -26,7 +26,7 @@ from shapely.geometry import MultiPolygon, Polygon
 from shapely.ops import unary_union
 from shapely.validation import make_valid
 
-from src.v2.data import GROUPS, MAX_CORNERS, MIN_ROOM_M2
+from src.v2.data import GROUPS, MAX_CORNERS, MAX_ROOMS, MIN_ROOM_M2
 from src.v2.dataset import COORD_SCALE, encode, load_floors
 from src.v2.model import CornerDenoiser, ModelConfig
 from src.v2.routes import HALL_ASK, HALL_ROOMS, SMALL_HOME, odd_sizes
@@ -175,6 +175,10 @@ def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.
 
     eta = 1 adds fresh noise at every step (as in DDPM); eta = 0 is plain DDIM. With the complete room programs, eta = 1
     raised first-try acceptance from 67.5 % to 82.9 % on validation (two seeds, docs/v2_long80k_results.md).
+
+    Rooms with "keep" in their program stay at their "corners", and the others are drawn around them. Only a model trained for
+    it can do that (src.v2.train --keep): with other weights, putting the rooms back after every step gave 2 to 6 % usable
+    drawings (docs/v2_keep_rooms.md).
     """
     batch = [encode(p) for p in programs]
     b = {k: torch.stack([x[k] for x in batch]).to(device) for k in batch[0]}
@@ -185,13 +189,20 @@ def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.
     g = torch.Generator(device="cpu").manual_seed(seed)
     x = torch.randn(b["corners"].shape, generator=g).to(device) * valid[..., None]
     B = x.shape[0]
+    kept = torch.tensor([[s < len(p["rooms"]) and "keep" in p["rooms"][s] for s in range(MAX_ROOMS) for _ in range(MAX_CORNERS)] for p in programs], device=device)
+    if kept.any():
+        if not model.cfg.keep:
+            raise ValueError("these weights were not trained to keep rooms")
+        b["kept"] = kept & valid
+    stay = lambda x: torch.where(b["kept"][..., None], b["corners"], x) if "kept" in b else x
+    x = stay(x)
     for t in sched.timesteps:
         tt = torch.full((B,), int(t), device=device, dtype=torch.long)
         eps = model(x, tt, b, torch.zeros(B, dtype=torch.bool, device=device))
         if guidance != 1.0:
             eps_u = model(x, tt, b, torch.ones(B, dtype=torch.bool, device=device))
             eps = eps_u + guidance * (eps - eps_u)
-        x = sched.step(eps, t, x, eta=eta, generator=g if eta else None).prev_sample * valid[..., None]
+        x = stay(sched.step(eps, t, x, eta=eta, generator=g if eta else None).prev_sample * valid[..., None])
     out = []
     xs = x.cpu().numpy() * COORD_SCALE
     for i, p in enumerate(programs):

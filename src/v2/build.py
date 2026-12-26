@@ -96,8 +96,9 @@ def _corners(p: np.ndarray, edges: list[dict]) -> list[list[float]]:
 
 
 # ------------------------------------------------------------------------------------------------ 1. shared walls
-def snap_rooms(polys: list[Polygon], frame: Polygon | None = None) -> list[Polygon]:
-    """Rooms -> cells that meet exactly. With a `frame`, the cells also fill it exactly."""
+def snap_rooms(polys: list[Polygon], frame: Polygon | None = None, keep=()) -> list[Polygon]:
+    """Rooms -> cells that meet exactly. With a `frame`, the cells also fill it exactly. The rooms in `keep` are cells
+    already, and their walls stay where they are."""
     pts = []
     for p in polys:
         q = np.array(p.exterior.simplify(GRID).coords)[:-1]
@@ -108,7 +109,7 @@ def snap_rooms(polys: list[Polygon], frame: Polygon | None = None) -> list[Polyg
         E = _edges(pts + [q if frame.exterior.is_ccw else q[::-1]])
     else:
         E = _edges(pts)
-    fixed = lambda g: [k for k in g if E[k]["r"] == F]
+    fixed = lambda g: [k for k in g if E[k]["r"] == F or E[k]["r"] in keep]
     parent = list(range(len(E)))
     groups = {i: [i] for i in range(len(E))}
 
@@ -139,7 +140,7 @@ def snap_rooms(polys: list[Polygon], frame: Polygon | None = None) -> list[Polyg
             continue
         g = groups[a] + groups[b]
         on = fixed(g)
-        if len(on) > 1 or max(E[k]["pos"] for k in g) - min(E[k]["pos"] for k in g) > (FRAME if on else SNAP):
+        if len({round(E[k]["pos"], 3) for k in on}) > 1 or max(E[k]["pos"] for k in g) - min(E[k]["pos"] for k in g) > (FRAME if any(E[k]["r"] == F for k in on) else SNAP):
             continue
         sides = {}
         if any(sides.setdefault(E[k]["r"], E[k]["side"]) != E[k]["side"] for k in g):
@@ -158,7 +159,7 @@ def snap_rooms(polys: list[Polygon], frame: Polygon | None = None) -> list[Polyg
         cells = [None if c is None else _largest(set_precision(c.intersection(frame), GRID)) for c in cells]
 
     # smaller rooms keep shared parts, then slivers and holes go to the room they touch most
-    order = sorted((i for i, c in enumerate(cells) if c is not None), key=lambda i: cells[i].area)
+    order = sorted((i for i, c in enumerate(cells) if c is not None), key=lambda i: (i not in keep, cells[i].area))
     taken = None
     for i in order:
         if taken is not None:
@@ -173,9 +174,9 @@ def snap_rooms(polys: list[Polygon], frame: Polygon | None = None) -> list[Polyg
     for piece in sorted((g for g in getattr(rest, "geoms", [rest]) if isinstance(g, Polygon) and g.area > 1e-5),
                         key=lambda g: -g.area):
         touch = [(piece.boundary.intersection(c.boundary).length if c is not None else 0.0, i) for i, c in enumerate(cells)]
-        for length, i in sorted(touch, reverse=True):
+        for length, i in sorted(touch, key=lambda x: (x[1] not in keep, *x), reverse=True):  # to a room in `keep` only when no other touches
             if length < 0.02:
-                break
+                continue
             merged = set_precision(unary_union([cells[i], piece]), GRID)
             if isinstance(merged, Polygon) and not merged.interiors:
                 cells[i] = merged
@@ -364,20 +365,20 @@ HALL_WIDTH = 1.10  # clear width of a hallway that the builder adds
 GIVES = {"living", "kitchen", "dining", "bedroom", "storage", "entry", "utility"}  # rooms that can give up a strip for it
 
 
-def hall_extensions(cells: list[Polygon], name: list[str], off: list[int], front: bool = False, most: int = 8) -> list[list[Polygon]]:
+def hall_extensions(cells: list[Polygon], name: list[str], off: list[int], front: bool = False, most: int = 8, keep=()) -> list[list[Polygon]]:
     """New versions of the cells in which a hall reaches one of the rooms in `off`, or an outside wall (`front`: the front
     door does not lead into a hall yet), smallest change first.
 
     A straight strip, HALL_WIDTH wide, is taken from a room between the hall and that room, along one of its walls. The
-    room that gives it stays in one piece and keeps a usual size."""
+    room that gives it stays in one piece and keeps a usual size. The rooms in `keep` don't change."""
     w, touch = HALL_WIDTH + WALL_IN, DOOR + WALL_IN + 2 * DOOR_MARGIN
-    halls = [i for i, n in enumerate(name) if n == "entry"]
+    halls = [i for i, n in enumerate(name) if n == "entry" and i not in keep]
     outline = unary_union(cells)
     outline = max(getattr(outline, "geoms", [outline]), key=lambda g: g.area)
     found = []
     for r, giver in enumerate(cells):
         targets = [(b, cells[b]) for b in off if b != r and cells[b].distance(giver) < GRID] + ([(-1, outline)] if front else [])
-        if name[r] not in GIVES or name[r] == "entry" or not targets:
+        if name[r] not in GIVES or name[r] == "entry" or r in keep or not targets:
             continue
         for h in halls:
             if cells[h].distance(giver) >= GRID:
@@ -436,7 +437,7 @@ def _trimmed(piece: Polygon, along: int, giver: Polygon, hall: Polygon, targets,
     return out
 
 
-def moved_against(cells: list[Polygon], name: list[str], most: int = 8) -> list[list[Polygon]]:
+def moved_against(cells: list[Polygon], name: list[str], most: int = 8, keep=()) -> list[list[Polygon]]:
     """New versions of the cells in which a detached storage room, garage or utility room stands against the home, nearest place first.
 
     Real homes in the data often have such a room apart from the rest, and the model draws them that way too."""
@@ -446,7 +447,7 @@ def moved_against(cells: list[Polygon], name: list[str], most: int = 8) -> list[
         return []
     home, part, others = parts[0], parts[1], unary_union(parts[:1] + parts[2:])
     ids = [i for i, c in enumerate(cells) if part.distance(c.representative_point()) < GRID]
-    if any(name[i] not in OWN_ENTRANCE for i in ids):
+    if any(name[i] not in OWN_ENTRANCE or i in keep for i in ids):
         return []
     x0, y0, x1, y1 = part.bounds
     contact = max(DOOR + WALL_IN, 0.8 * min(x1 - x0, y1 - y0))  # most of a side, not just a corner
@@ -478,35 +479,38 @@ def frame_of(outer: Polygon) -> Polygon | None:
     return f if same else None
 
 
-def build_plan(polys_m: list, groups: list[int], area: float | None, rename: bool = True, outer: Polygon | None = None) -> dict:
+def build_plan(polys_m: list, groups: list[int], area: float | None, rename: bool = True, outer: Polygon | None = None, keep: dict[int, Polygon] | None = None) -> dict:
     """Room polygons (metres) -> finished plan. `complete` = every rule passed, without the `accepted` part.
 
     With `rename`, rooms may swap names, and a hall may be extended, to give the home sensible routes. The result's
     `groups` say what every room is in the end; `take[i]` is the room whose name room i got.
 
-    With `outer`, the finished building has exactly this outline. Nothing is scaled then, and `area` is not used."""
+    With `outer`, the finished building has exactly this outline. Nothing is scaled then, and `area` is not used.
+    `keep` = {room: its cell in an earlier plan}: these rooms keep their name and walls. Nothing is scaled then either."""
+    keep = keep or {}
+    polys_m = [list(keep[i].exterior.coords)[:-1] if i in keep else p for i, p in enumerate(polys_m)]
     polys = [_largest(Polygon(p).buffer(0)) if len(p) >= 3 else None for p in polys_m]
     if any(p is None for p in polys):
         return {"ok": False, "why": "room missing", "sensible": False, "complete": False}
     frame = None if outer is None else frame_of(outer)
     if outer is not None and frame is None:
         return {"ok": False, "why": "outline too narrow", "sensible": False, "complete": False}
-    area = area if outer is None else None
+    area = area if outer is None and not keep else None
     fit = lambda c: c if area is None else fit_area(c, area)
-    cells = fit(snap_rooms(polys, frame))
-    plan = _finish(cells, groups, area, rename)
+    cells = fit(snap_rooms(polys, frame, keep))
+    plan = _finish(cells, groups, area, rename, keep)
     names = lambda: [GROUPS[g] for g in plan["groups"]]
     trouble = lambda p: (bool(p["why"]), len(p["off_hall"]) + len(p["awkward"]) + len(p["dark"]) + len(p["tight"]) + len(p["odd"]) + len(p["split"]),
                          p["wide_hall"])
     while rename and outer is None and not plan["why"] and not plan["one_piece"]:
-        tries = [_finish(fit(c), plan["groups"], area, rename=True) for c in moved_against(plan["cells"], names())]
+        tries = [_finish(fit(c), plan["groups"], area, True, keep) for c in moved_against(plan["cells"], names(), keep=keep)]
         joined = min((p for p in tries if len(getattr(p["outer"], "geoms", [0])) < len(plan["outer"].geoms)), key=trouble, default=None)
         if joined is None or joined["why"]:
             break
         plan = joined | {"take": [plan["take"][t] for t in joined["take"]], "joined": True}
     while rename and not plan["why"] and plan["off_hall"] and len(cells) >= HALL_ROOMS and "entry" in names():
-        tries = [_finish(fit(c), plan["groups"], area, rename=True) for c in
-                 hall_extensions(plan["cells"], names(), plan["off_hall"], names()[plan["entrances"][0]["room"]] != "entry")]
+        tries = [_finish(fit(c), plan["groups"], area, True, keep) for c in
+                 hall_extensions(plan["cells"], names(), plan["off_hall"], names()[plan["entrances"][0]["room"]] != "entry", keep=keep)]
         better = min(tries, key=trouble, default=None)
         if better is None or trouble(better) >= trouble(plan):
             break
@@ -516,8 +520,8 @@ def build_plan(polys_m: list, groups: list[int], area: float | None, rename: boo
     return plan
 
 
-def _finish(cells: list[Polygon | None], groups: list[int], area: float | None, rename: bool = False) -> dict:
-    """Cells -> walls, doors, windows and every check. `rename` lets rooms swap names first (`name_rooms`)."""
+def _finish(cells: list[Polygon | None], groups: list[int], area: float | None, rename: bool = False, keep=()) -> dict:
+    """Cells -> walls, doors, windows and every check. `rename` lets rooms swap names first (`name_rooms`), but not those in `keep`."""
     rooms = _inside(cells)
     solid = unary_union([c for c in cells if c is not None])
     outer = solid.buffer(WALL_OUT - WALL_IN / 2, join_style="mitre")
@@ -526,7 +530,7 @@ def _finish(cells: list[Polygon | None], groups: list[int], area: float | None, 
     take = list(range(len(rooms)))
     if rename and all(r is not None for r in rooms):
         lit = {i for i in where["ids"] if any(x["span"] >= WINDOW_MIN + 2 * WINDOW_GAP for x in _free_spans(*where["facade"][i]))}
-        take = name_rooms([GROUPS[g] for g in groups], list(where["walls"]), where["outside"], lit, [r.area for r in rooms], [_width(r) for r in rooms])
+        take = name_rooms([GROUPS[g] for g in groups], list(where["walls"]), where["outside"], lit, [r.area for r in rooms], [_width(r) for r in rooms], keep)
     groups = [groups[t] for t in take]
     d = place_doors(cells, rooms, where, groups)
     whole, kind, size = all(x is not None for x in rooms), [GROUPS[g] for g in groups], [0.0 if x is None else x.area for x in rooms]

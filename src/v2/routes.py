@@ -153,10 +153,10 @@ def components(ids, links) -> list[set[int]]:
     return comps
 
 
-def name_rooms(name: list[str], links, outside, lit, area: list[float], width: list[float]) -> list[int]:
+def name_rooms(name: list[str], links, outside, lit, area: list[float], width: list[float], keep=()) -> list[int]:
     """Swap the names of rooms until the routes make sense. Returns `take`: room i gets the name (role) of room take[i].
 
-    The home keeps exactly the same mix of rooms. `lit` = rooms that can have a window. Only swaps that remove a problem are
+    The home keeps exactly the same mix of rooms, and the rooms in `keep` keep their name. `lit` = rooms that can have a window. Only swaps that remove a problem are
     made, the fewest possible, and sizes stay as usual as possible."""
     ids = range(len(name))
     comp = max(components(ids, links), key=len)
@@ -177,7 +177,7 @@ def name_rooms(name: list[str], links, outside, lit, area: list[float], width: l
         best = None
         for i in comp:
             for j in comp:
-                if i < j and name[take[i]] != name[take[j]]:
+                if i < j and i not in keep and j not in keep and name[take[i]] != name[take[j]]:
                     new = take.copy()
                     new[i], new[j] = take[j], take[i]
                     p = problems(new)
