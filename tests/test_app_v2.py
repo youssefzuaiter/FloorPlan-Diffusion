@@ -1,5 +1,7 @@
 """Drawing, 3D model and page logic of the v2 app, without the neural network."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import trimesh
@@ -7,9 +9,10 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
 import app_v2
+from src.v2 import page
 from src.v2.build import build_plan
 from src.v2.data import GROUPS
-from src.v2.draw import draw_plan, room_names
+from src.v2.draw import draw_plan, frame, room_names
 from src.v2.mesh import CEILING_HEIGHT_M, build_scene, rectangles
 
 G = [GROUPS.index(n) for n in ("living", "bedroom", "bath", "entry")]
@@ -74,14 +77,37 @@ def test_page_shows_the_plans_or_says_clearly_that_none_was_found(plan, tmp_path
             return [{"area": area, "rooms": 4, "tries": k + 2, "plan": plan, "groups": G} for k in range(self.found)]
 
     good = app_v2.make(Fake(), 54, 4, 7)["plans"]
-    assert len(good) == 2 and "passed on try 2" in good[0]["checks"] and "passed on try 3" in good[1]["checks"]
-    assert "4 of 4" in good[0]["checks"] and "unusual" not in good[0]["checks"] and "from a hall" not in good[0]["checks"]
-    assert len({f for p in good for f in p["files"]}) == 6  # every plan has its own picture, 3D model and CAD drawing
-    assert "unusual" in app_v2.make(Fake(), 100, 4, 7)["plans"][0]["checks"]
+    assert len(good) == 2 and "passed on try 2" in good[0]["title"] and "passed on try 3" in good[1]["title"]
+    assert ("Number of rooms", "4 of 4") in good[0]["checks"] and not any("from a hall" in what for what, _ in good[0]["checks"])
+    files = {p[kind] for p in good for kind in ("image", "glb", "dxf")}
+    assert len(files) == 6 and all(Path(f).stat().st_size for f in files)  # every plan has its own picture, 3D model and CAD drawing
+    assert good[0]["note"] == "" and "unusual" in app_v2.make(Fake(), 100, 4, 7)["plans"][0]["note"]
+    sheet, below, choices = page.plan_sheet(good[1], 1, 2), page.checks(good[1]), page.strip(good, 1)
+    assert "2 of 2" in sheet and "54.0 m²" in sheet and "4 of 4" in below and choices.count("<button") == 2
+    assert all(sheet.count(f'data-room="{i}"') == 2 for i in range(4))  # each room is in the list and on the plan, so that one can light up the other
     assert "Choose at least 2 rooms" in app_v2.make(Fake(), 54, {"bedroom": 0}, 7)["text"]
     Fake.found = 0
     bad = app_v2.make(Fake(), 54, 4, None)
-    assert bad["plans"] == [] and "No plan passed" in bad["text"]
+    assert bad["plans"] == [] and "No plan passed" in bad["title"] and "Press the button again" in bad["text"]
+
+
+def test_a_large_hall_gets_no_tick(plan):
+    plan |= {"halls": 0.25, "wide_hall": True}
+    result = {"area": 54, "rooms": 4, "tries": 32, "plan": plan, "groups": G}
+    fine = page.checks({"title": "", "note": "", "checks": [("Halls, share of the home", "14 %")]})
+    large = page.checks({"title": "", "note": "", "checks": [("Halls, share of the home", "25 %, more than usual")]})
+    assert app_v2.describe(result, 7)["title"].startswith("Large hall") and "M3 9.5" in fine and "M3 9.5" not in large
+
+
+def test_the_rooms_light_up_where_they_are_on_the_picture(plan):
+    """The picture and the shapes laid over it use the same frame."""
+    picture, (left, top, w, h) = draw_plan(plan, G), frame(plan)
+    assert abs(picture.width / picture.height - w / h) < 0.01
+    for room in plan["rooms"]:
+        x0, y0, x1, y1 = room.bounds
+        assert left < x0 and top < y0 and x1 < left + w and y1 < top + h
+        x, y = x0 + 0.3, y0 + 0.3  # near a corner: no name there
+        assert picture.getpixel((int((x - left) / w * picture.width), int((y - top) / h * picture.height))) != picture.getpixel((2, 2)) or room is plan["rooms"][3]
 
 
 def test_an_uploaded_outline_sets_the_area_and_its_picture_shows_the_shape():
@@ -98,12 +124,13 @@ def test_an_uploaded_outline_sets_the_area_and_its_picture_shows_the_shape():
             asked.append((round(area), outer.area))
             return []
 
-    assert "change the rooms" in app_v2.make(Fake(), 80, 4, 1, outer=outer)["text"]
+    assert "or change the rooms" in app_v2.make(Fake(), 80, 4, 1, outer=outer)["text"]
     assert asked == [(60, 71.0)]  # not the 80 m² of the slider
-    picture, text = app_v2.outline_card(outer, ["A note."])
+    text, sheet = app_v2.outline_text(outer, ["A note."]), page.empty_sheet(60, outer, "Add <it>", "Why.")
     assert "10.00 × 8.00 m" in text and "60 m²" in text and "A note." in text
-    w, h = picture.size
-    assert picture.getpixel((w // 2, h // 2)) != (255, 255, 255) and picture.getpixel((w - 5, h - 5)) == (255, 255, 255)
+    assert "10.0 × 8.0 m" in sheet and "Your building" in sheet and "Add &lt;it&gt;" in sheet
+    assert all(f"{x:.2f},{y:.2f}" in sheet for x, y in outer.exterior.coords)
+    assert "10.0 × 8.0 m" in page.empty_sheet(80) and "Your building" not in page.empty_sheet(80)
 
 
 def test_an_empty_or_zero_seed_means_new_plans_each_time():
@@ -119,7 +146,7 @@ def test_an_empty_or_zero_seed_means_new_plans_each_time():
             seen.append(seed)
             return []
 
-    for given in (None, "", 0, 0, 159730):
+    for given in (None, "", "0", " x", " 159730 "):
         app_v2.make(Fake(), 80, 4, given)
     assert seen[-1] == 159730 and 0 not in seen and len(set(seen)) == 5
 
@@ -141,3 +168,22 @@ def test_only_an_uploaded_outline_uses_the_weights_trained_on_outlines(monkeypat
     planner.plans(80, 6, 1)
     planner.plans(80, 6, 1, outer=outer)
     assert used == [("area.pt", False), ("outline.pt", True)]
+
+
+def test_the_program_buttons_open_the_plan_on_the_sheet(monkeypatch):
+    """Without starting AutoCAD or Blender."""
+    class Fake:
+        area_range, filler = (25, 190), None
+
+    opened = []
+    monkeypatch.setattr(app_v2, "cad_program", lambda: "/Applications/Some CAD.app")
+    monkeypatch.setattr(app_v2, "blender_program", lambda: "/Applications/Blender.app")
+    monkeypatch.setattr(app_v2, "open_with", lambda program, file: opened.append((program, str(file))))
+    monkeypatch.setattr(app_v2, "add_blend", lambda p: p)
+    calls = {f.fn.__name__: f.fn for f in app_v2.build_demo(Fake()).fns.values() if f.fn}
+    plans = [{"dxf": f"{k}.dxf", "blend": f"{k}.blend"} for k in range(3)]
+    assert calls["open_cad"](plans, 2) == "Opened plan 3 in Some CAD."
+    assert calls["open_blender"](plans, 1)[1] == "Opened plan 2 in Blender."
+    assert opened == [("/Applications/Some CAD.app", "2.dxf"), ("/Applications/Blender.app", "1.blend")]
+    monkeypatch.setattr(app_v2, "open_with", lambda *a: (_ for _ in ()).throw(OSError("not found")))
+    assert "could not open" in calls["open_cad"](plans, 0) and "did not work" in calls["open_blender"](plans, 0)[1]
