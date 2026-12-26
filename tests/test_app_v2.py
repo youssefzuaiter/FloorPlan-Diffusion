@@ -122,3 +122,22 @@ def test_an_empty_or_zero_seed_means_new_plans_each_time():
     for given in (None, "", 0, 0, 159730):
         app_v2.make(Fake(), 80, 4, given)
     assert seen[-1] == 159730 and 0 not in seen and len(set(seen)) == 5
+
+
+def test_only_an_uploaded_outline_uses_the_weights_trained_on_outlines(monkeypatch, tmp_path):
+    """Requests without an outline keep the weights they were measured with."""
+    used, area, fills = [], tmp_path / "area.pt", tmp_path / "outline.pt"
+    area.touch()
+    floors = [{"plan": "p", "floor": "1", "area_m2": 60.0 + i, "rooms": [{"group": g, "type": "", "area_m2": 10.0, "corners": [[0, 0]] * 4} for g in range(6)]} for i in range(3)]
+    monkeypatch.setattr(app_v2, "load_floors", lambda *a: floors)
+    monkeypatch.setattr(app_v2, "load_model", lambda ckpt, device: ckpt.name)
+    monkeypatch.setattr(app_v2, "several", lambda model, *a, **k: used.append((model, k["outer"] is not None)) or [])
+    outer = Polygon([(-5, -4), (5, -4), (5, 4), (-5, 4)])
+
+    without = app_v2.Planner(area, "cpu", fills)  # no such file: the upload is not offered
+    assert without.filler is None
+    fills.touch()
+    planner = app_v2.Planner(area, "cpu", fills)
+    planner.plans(80, 6, 1)
+    planner.plans(80, 6, 1, outer=outer)
+    assert used == [("area.pt", False), ("outline.pt", True)]
