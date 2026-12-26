@@ -1,11 +1,13 @@
-"""Draw a finished plan as an architect-style image: walls, door swings, windows, floors, room names and areas, dimensions,
-scale bar."""
+"""Draw a finished plan as an architect-style image: walls, door swings, windows, floors, furniture, room names and areas,
+dimensions, scale bar."""
 
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 
 import numpy as np
+import shapely
 from PIL import Image, ImageDraw, ImageFont
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polylabel, unary_union
@@ -19,6 +21,7 @@ TINT = {"other": "#ececea", "living": "#f7e6bd", "bedroom": "#d2e2ed", "kitchen"
         "bath": "#c3e3db", "entry": "#f8f8f4", "closet": "#dcd8e6", "storage": "#e0d7c9", "utility": "#d8e0c4", "garage": "#d8dcde"}
 PLANKS, TILES = ("living", "bedroom", "dining"), {"bath": 0.3, "kitchen": 0.6, "utility": 0.6}  # floors: boards, or tiles of this size in metres
 WALL, INK, SOFT, GLASS, ENTRY = "#20302b", "#1d2b27", "#55675f", "#5fa9d8", "#c8371f"
+PIECE, EDGE = "#fdfcf9", "#75857d"  # furniture: filling and lines
 SIZE, OVER, MARGIN = 1400, 2, 0.9  # long side in pixels, supersampling, metres around the plan
 BELOW, DIM = 0.5, 0.5              # metres: extra room for the scale bar, distance of a dimension line from the building
 
@@ -84,29 +87,32 @@ def _swing(door: dict, plan: dict, radius: float) -> tuple[np.ndarray, np.ndarra
     return min(options, key=lambda o: o[:3])[3]
 
 
-def _label(name: str, area: float | None, size: int) -> Image.Image:
+def _label(name: str, area: float | None, size: int, halo: int = 0) -> Image.Image:
     """The room name, with its area below it, on a transparent background. The small raised 2 is drawn separately,
-    because Pillow's built-in font has no such character."""
+    because Pillow's built-in font has no such character. `halo`: a light border around the letters, in pixels."""
     font, small = ImageFont.load_default(size), ImageFont.load_default(max(8, round(size * 0.62)))
     pen = ImageDraw.Draw(Image.new("L", (1, 1)))
     rows = [(name, "", INK)] + ([(f"{area:.1f} m", "2", SOFT)] if area is not None else [])
     widths = [pen.textlength(t, font=font) + pen.textlength(u, font=small) for t, u, _ in rows]
     step = round(size * 1.25)
-    img = Image.new("RGBA", (int(max(widths)) + 2, step * len(rows)), (255, 255, 255, 0))
+    img = Image.new("RGBA", (int(max(widths)) + 2 + 2 * halo, step * len(rows)), (255, 255, 255, 0))
     d = ImageDraw.Draw(img)
     for k, ((t, u, color), w) in enumerate(zip(rows, widths)):
         x, y = (img.width - w) / 2, step * (k + 0.5)
-        d.text((x, y), t, fill=color, font=font, anchor="lm")
+        d.text((x, y), t, fill=color, font=font, anchor="lm", stroke_width=halo, stroke_fill=PIECE)
         if u:
-            d.text((x + pen.textlength(t, font=font), y - size * 0.28), u, fill=color, font=small, anchor="lm")
+            d.text((x + pen.textlength(t, font=font), y - size * 0.28), u, fill=color, font=small, anchor="lm", stroke_width=halo, stroke_fill=PIECE)
     return img
+
+
+BIG, SMALL = (36, 33, 30, 27, 24), (21, 18, 16)
 
 
 def _place_label(room: Polygon, busy, name: str, s: float) -> tuple[Image.Image, Point] | None:
     """The largest label that fits: clear of the door swings if possible, upright before sideways, with area before without."""
     clear = room.difference(busy)
     clear = max(getattr(clear, "geoms", [clear]), key=lambda g: g.area) if not clear.is_empty else room
-    options = [(where, area, turn, sizes) for sizes in ((36, 33, 30, 27, 24), (21, 18, 16))
+    options = [(where, area, turn, sizes) for sizes in (BIG, SMALL)
                for where, area, turn in ((clear, room.area, False), (room, room.area, False), (clear, room.area, True),
                                          (room, room.area, True), (room, None, False), (room, None, True))]
     for where, area, turn, sizes in options:
@@ -118,6 +124,41 @@ def _place_label(room: Polygon, busy, name: str, s: float) -> tuple[Image.Image,
             if where.contains(box(c.x - w, c.y - h, c.x + w, c.y + h)):
                 return img, c
     return None
+
+
+def free_spot(where, sizes: Iterable[tuple[float, float]]) -> tuple[int, Point] | None:
+    """The first of these sizes (half width, half height) that fits somewhere in an area: which one, and its place nearest the middle."""
+    if where.is_empty:
+        return None
+    x0, y0, x1, y1 = where.bounds
+    at = np.stack([g.ravel() for g in np.meshgrid(np.arange(x0, x1, 0.06), np.arange(y0, y1, 0.06))], 1)
+    c = polylabel(max(getattr(where, "geoms", [where]), key=lambda g: g.area), 0.05)
+    at = at[np.argsort(np.hypot(at[:, 0] - c.x, at[:, 1] - c.y))]
+    shapely.prepare(where)
+    for k, (w, h) in enumerate(sizes):
+        fits = shapely.covers(where, shapely.box(at[:, 0] - w, at[:, 1] - h, at[:, 0] + w, at[:, 1] + h))
+        if fits.any():
+            return k, Point(at[fits.argmax()])
+    return None
+
+
+def _place_between(room: Polygon, swings, pieces, name: str, s: float) -> tuple[Image.Image, Point]:
+    """The label in a room with furniture: on the free floor, wherever it fits best. In a tiny room it may lie over a door
+    swing, and at worst over the furniture, small and with a light border."""
+    floor = room.difference(pieces)
+    for where, tries in ((floor.difference(swings), [(room.area, t, z) for z in (BIG[2:], SMALL) for t in (False, True)] + [(None, t, SMALL) for t in (False, True)]),
+                         (floor, [(room.area, False, SMALL), (None, False, SMALL), (None, True, SMALL)])):
+        labels = []
+
+        def sizes_m():  # one after the other: drawing a label takes longer than finding its place
+            for area, turn, sizes in tries:
+                for size in sizes:
+                    labels.append(_label(name, area, size * OVER).rotate(90 * turn, expand=True))
+                    yield labels[-1].width / 2 / s + 0.05, labels[-1].height / 2 / s + 0.02
+
+        if found := free_spot(where, sizes_m()):
+            return labels[found[0]], found[1]
+    return _label(name, None, SMALL[1] * OVER, halo=3 * OVER), polylabel(room, 0.05)
 
 
 def _swings(plan: dict) -> list[tuple[dict, np.ndarray, np.ndarray, np.ndarray]]:
@@ -174,7 +215,23 @@ def _dimension(img: Image.Image, d: ImageDraw.ImageDraw, a, b, text: str, px, s:
     img.paste(label, (round(x - label.width / 2), round(y - label.height / 2)))
 
 
-def draw_plan(plan: dict, groups: list[int]) -> Image.Image:
+def _furniture(d: ImageDraw.ImageDraw, items: list, px, s: float, width: int) -> None:
+    """The symbols of the pieces, light with thin lines, so that walls and names stay in front."""
+    for item in items:
+        for shape, *c in item.of.lines:
+            if shape == "line":
+                d.line(px([item.at(*c[:2]), item.at(*c[2:4])]), fill=EDGE, width=width)
+                continue
+            x0, y0, x1, y1 = item.rect(*c[:4])
+            (a, b), (e, f) = px([(x0, y0), (x1, y1)])
+            if shape == "oval":
+                d.ellipse((a, b, e, f), fill=PIECE, outline=EDGE, width=width)
+            else:
+                d.rounded_rectangle((a, b, e, f), radius=c[4] * s, fill=PIECE, outline=EDGE, width=width)
+
+
+def draw_plan(plan: dict, groups: list[int], furniture: list | None = None) -> Image.Image:
+    """`furniture`: the "items" of src/v2/furnish.py."""
     x0, y0, x1, y1 = plan["outer"].bounds
     swings = _swings(plan)
     left, top, wide, high = frame(plan, swings)
@@ -190,6 +247,7 @@ def draw_plan(plan: dict, groups: list[int]) -> Image.Image:
     for r, g in zip(plan["rooms"], groups):
         d.polygon(px(r.exterior.coords), fill=TINT[GROUPS[g]])
         _floor(d, r, GROUPS[g], px, max(1, line // 3))
+    _furniture(d, furniture or [], px, s, max(2, line // 3))
     for o in plan["doors"] + plan["entrances"]:
         d.polygon(px(o["box"].exterior.coords), fill="white")
     for o in plan["windows"]:
@@ -210,8 +268,9 @@ def draw_plan(plan: dict, groups: list[int]) -> Image.Image:
         d.line(px([hinge, opened]), fill=color, width=line)
 
     busy = unary_union(leaves)
-    for r, name in zip(plan["rooms"], plan.get("names") or room_names(groups, plan)):
-        if found := _place_label(r, busy, name, s):
+    for i, (r, name) in enumerate(zip(plan["rooms"], plan.get("names") or room_names(groups, plan))):
+        pieces = [box(*f.box) for f in furniture or [] if f.room == i]
+        if found := _place_between(r, busy, unary_union(pieces), name, s) if pieces else _place_label(r, busy, name, s):
             label, c = found
             x, y = px([c.x, c.y])[0]
             img.paste(label, (round(x - label.width / 2), round(y - label.height / 2)), label)

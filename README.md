@@ -8,7 +8,13 @@ There are two versions: **[version 2](#version-2-finished-floor-plans-that-pass-
 
 Version 1 drew pixels, and its room count was almost never right. Version 2 is a new model that draws **the rooms themselves** as shapes with corners. A builder then adds walls, doors, windows and an entrance, and every plan is checked before it is shown. You choose the area and the rooms, press one button and compare up to four plans. Each plan can be downloaded as a picture, a 3D model, a CAD drawing or a Blender file.
 
-![Version 2 app: 80 m² with 2 bedrooms, four plans to choose from](docs/app_v2_screenshot.jpg)
+![Version 2 app: 80 m² with 2 bedrooms, four furnished plans to choose from](docs/app_v2_screenshot.jpg)
+
+### Furniture that has to fit
+
+Every plan is furnished with pieces in real sizes: beds, wardrobes, sofas, tables, kitchen units, toilets, showers and more. Rules place them, not the model: doors must still open, tall pieces stay away from windows, and there must be room to walk to everything. The list beside the plan says what fits in each room, and in red what does not ("No space for a shower"). One switch shows the plan with or without furniture, and the picture, the 3D model, the CAD drawing and the Blender file follow it.
+
+Furniture never changes which plans are shown, so all the numbers below stay as they were measured. In 60 plans for validation homes, all 104 bedrooms fit a bed, but 13 of 91 bathrooms and toilets had no space for the shower they should have, and 6 had none for a toilet. The model learned room sizes from drawings, not from what has to go into the rooms.
 
 ### Fill a building outline (latest version)
 
@@ -32,9 +38,9 @@ This needed training: 40,000 more steps on a free Colab GPU (71 minutes), with t
 ### Choose the rooms, compare plans, open them in AutoCAD and Blender
 
 - **Choose the rooms:** 0–5 bedrooms, 1–3 bathrooms, closets, storage, a dining room, a utility room, a garage. A living room, a kitchen and a hall are always included. Asking for just a number of rooms still works.
-- **Up to four different plans** per request, side by side, in about 3 seconds on a laptop.
-- **CAD drawing (.dxf)** in real millimetres, with separate layers for walls, doors, windows, rooms, names and dimensions, and doors and windows as blocks. AutoCAD 2026 opens it without errors.
-- **Blender file (.blend)** in real size, with named walls, floors, doors and windows.
+- **Up to four different plans** per request, side by side, furnished, in about 5 seconds on a laptop.
+- **CAD drawing (.dxf)** in real millimetres, with separate layers for walls, doors, windows, furniture, rooms, names and dimensions, and doors, windows and furniture as blocks. AutoCAD 2026 opens it without errors.
+- **Blender file (.blend)** in real size, with named walls, floors, doors, windows and furniture.
 - When AutoCAD (or another CAD program) and Blender are installed, buttons in the app open the plan there directly.
 
 The model needed no new training for this. Targets were written down before measuring, on new seeds:
@@ -239,7 +245,7 @@ Requires Python 3.12. Versions are pinned in `requirements.txt`.
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python -m src.data.download_cubicasa      # downloads CubiCasa5K from Zenodo, checks MD5
-python -m pytest tests/                   # 198 tests
+python -m pytest tests/                   # 204 tests
 ```
 
 Training (Colab T4 recommended; `--resume` continues from the newest checkpoint):
@@ -278,10 +284,10 @@ project_plan.md         decisions and measured results of each phase
 src/data/               download, SVG parser, dataset, constraint normalization
 src/models/             U-Net, constraint embeddings, training, sampling, ONNX export/inference
 src/utils/              room/door reader (topology), validator, 3D mesh generator
-src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model, CAD and Blender files, page design
+src/v2/                 version 2: data, model, training, sampling, builder, checks, furniture, drawing, 3D model, CAD and Blender files, page design
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  198 pytest tests
+tests/                  204 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 

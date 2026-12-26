@@ -31,6 +31,7 @@ from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import draw_plan, frame, room_names
 from src.v2.export import blender_program, cad_program, open_with, save_blend, save_dxf
+from src.v2.furnish import furnish, in_words
 from src.v2.mesh import save_glb
 from src.v2.outline import OutlineError, read_outline, ring
 from src.v2.request import MAX_TRIES, ROOMS_SHARE, inside_of, several
@@ -103,6 +104,7 @@ def describe(result: dict, seed: int) -> dict:
             "facts": [("Inside area", f"{plan['area_m2']:.1f} m²"), ("Rooms", str(len(kinds))), *halls, ("Drawn on", f"try {result['tries']}"), ("Seed", str(seed))],
             "compare": ([f"{names[living]} {size[living]:.1f} m²"] if living is not None else [])
                        + ([f"Bedroom{'s' * (len(beds) > 1)} {', '.join(f'{b:.1f}' for b in beds)} m²"] if beds else []),
+            "fits": {i: in_words(result["furniture"]["items"], result["furniture"]["missing"], i) for i in range(len(names))} if "furniture" in result else {},
             "frame": frame(plan), "shapes": [np.round(r.exterior.coords, 3).tolist() for r in plan["rooms"]]}
 
 
@@ -124,7 +126,6 @@ def make(planner: Planner, area: float | None, rooms, seed, on_try=None, outer: 
         results = planner.plans(float(area), rooms, seed, on_try, outer=outer)
     except ValueError as e:  # a combination that cannot be drawn
         return {"plans": [], "title": "Please change the rooms", "text": f"{str(e)[:1].upper()}{str(e)[1:]}."}
-    seconds = time.monotonic() - start
     low, high = planner.usual_area(rooms) or (area, area)
     what = "homes with rooms like these" if isinstance(rooms, dict) else f"homes with {rooms} room{'s' * (rooms != 1)}"
     note = "" if low <= area <= high else f"{area:.0f} m² is unusual: most {what} in the data have {low} to {high} m²."
@@ -138,19 +139,25 @@ def make(planner: Planner, area: float | None, rooms, seed, on_try=None, outer: 
     plans = []
     for k, r in enumerate(results, 1):
         r["outer"] = outer is not None
-        image, glb, dxf = (out / f"plan_{k}.{kind}" for kind in ("png", "glb", "dxf"))
-        draw_plan(r["plan"], r["groups"]).save(image)
-        save_glb(r["plan"], r["groups"], glb)
-        save_dxf(r["plan"], r["groups"], dxf)
-        plans.append(describe(r, seed) | {"image": str(image), "glb": str(glb), "dxf": str(dxf), "blend": str(out / f"plan_{k}.blend"), "note": note, "make": (r["plan"], r["groups"])})
+        r["furniture"] = furnish(r["plan"], r["groups"])
+        files = {}
+        for furnished in (True, False):
+            pieces, path = r["furniture"]["items"] if furnished else None, out / f"plan_{k}{'' if furnished else '_empty'}"
+            files[furnished] = {name: f"{path}.{kind}" for name, kind in (("image", "png"), ("glb", "glb"), ("dxf", "dxf"), ("blend", "blend"))}
+            draw_plan(r["plan"], r["groups"], pieces).save(files[furnished]["image"])
+            save_glb(r["plan"], r["groups"], Path(files[furnished]["glb"]), pieces)
+            save_dxf(r["plan"], r["groups"], Path(files[furnished]["dxf"]), pieces)
+        plans.append(describe(r, seed) | {"files": files, "note": note, "make": (r["plan"], r["groups"], r["furniture"]["items"])})
+    seconds = time.monotonic() - start  # the whole wait, with furniture and files
     return {"plans": plans, "title": f"{len(plans)} plan{'s' * (len(plans) != 1)} in {seconds:.0f} seconds", "text": ""}
 
 
-def add_blend(p: dict) -> dict:
-    """The plan with its Blender file. Blender needs a few seconds, so the file is only made when someone asks for it."""
-    if not Path(p["blend"]).exists():
-        save_blend(*p["make"], Path(p["blend"]))
-    return p
+def add_blend(p: dict, furnished: bool = True) -> str:
+    """The plan's Blender file. Blender needs a few seconds, so it is only made when someone asks for it."""
+    path, (plan, groups, items) = Path(p["files"][furnished]["blend"]), p["make"]
+    if not path.exists():
+        save_blend(plan, groups, path, furniture=items if furnished else None)
+    return str(path)
 
 
 # kind: (label, lowest, highest, at the start)
@@ -170,7 +177,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
     fills = planner.filler is not None
     with gr.Blocks(title="Floor plan generator", fill_width=True) as demo:
         gr.HTML(page.HEADING)
-        made, at, building = gr.State([]), gr.State(0), gr.State(None)
+        made, at, building, furnished = gr.State([]), gr.State(0), gr.State(None), gr.State(True)
         with gr.Row():
             with gr.Column(elem_id="form"):
                 gr.HTML("<h2>How big?</h2>")
@@ -192,7 +199,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                     seed = gr.Textbox(label="Seed", info="The number in the corner of the drawing. Leave empty for new plans.", max_length=9)
             with gr.Column(elem_id="result"):
                 choice = gr.HTML(visible=False, js_on_load=page.STRIP_JS, elem_id="plans")
-                sheet = gr.HTML(page.empty_sheet(80), elem_id="sheet")
+                sheet = gr.HTML(page.empty_sheet(80), js_on_load=page.SHEET_JS, elem_id="sheet")
                 with gr.Row(visible=False, elem_id="take") as programs:
                     to_cad = gr.Button(f"Open in {Path(cad).stem}" if cad else "Open in AutoCAD", visible=cad is not None)
                     to_blender = gr.Button("Open in Blender" if local else "Make a Blender file", visible=blender is not None)
@@ -205,10 +212,10 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                                      elem_id="model", visible=False)
         shown = [sheet, model3d, facts, programs, *get, get_blend, said, at]
 
-        def show(plans: list[dict], k: int, new: bool = False):
-            p = plans[k]
-            return (page.plan_sheet(p, k, len(plans), new), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
-                    p["image"], p["dxf"], p["glb"], gr.update(value=p["blend"], visible=Path(p["blend"]).exists()), "", k)
+        def show(plans: list[dict], k: int, full: bool, new: bool = False):
+            p, files = plans[k], plans[k]["files"][full]
+            return (page.plan_sheet(p, k, len(plans), new, full), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
+                    files["image"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), "", k)
 
         def nothing(area_m2, corners, title="", text=""):
             """The sheet before there is a plan, or with the reason why there is none."""
@@ -231,7 +238,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                     text = f"**This drawing can't be used.** {e}"
             return corners, text, [], gr.update(visible=False), *nothing(area_m2, corners)
 
-        def run(how_big, area_m2, corners, how, wanted, number, seed_value, progress=gr.Progress()):
+        def run(how_big, area_m2, corners, how, wanted, number, seed_value, full, progress=gr.Progress()):
             if how_big == BY_BUILDING and not corners:
                 return [], gr.update(visible=False), *nothing(area_m2, None, *ADD_IT)
             corners = corners if how_big == BY_BUILDING else None
@@ -240,40 +247,45 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                      Polygon(corners) if corners else None)
             if not r["plans"]:
                 return [], gr.update(visible=False), *nothing(area_m2, corners, r["title"], r["text"])
-            return r["plans"], gr.update(value=page.strip(r["plans"]), visible=True), *show(r["plans"], 0, new=True)
+            return r["plans"], gr.update(value=page.strip(r["plans"]), visible=True), *show(r["plans"], 0, full, new=True)
 
-        def model_of(plans, k):
+        def model_of(plans, k, full):
             """On its own, after the rest: the viewer stays blank when it appears together with its first model."""
-            return plans[k]["glb"] if plans else None
+            return plans[k]["files"][full]["glb"] if plans else None
 
-        def pick_plan(plans, event: gr.SelectData):
-            return show(plans, event.index)
+        def pick_plan(plans, full, event: gr.SelectData):
+            return show(plans, event.index, full)
 
-        def open_cad(plans, k):
+        def turn_furniture(plans, k, event: gr.SelectData):
+            full = bool(event.value["furniture"])
+            return full, *show(plans, k, full)
+
+        def open_cad(plans, k, full):
             try:
-                open_with(cad, Path(plans[k]["dxf"]))
+                open_with(cad, Path(plans[k]["files"][full]["dxf"]))
             except (OSError, subprocess.SubprocessError) as e:
                 return f"{Path(cad).stem} could not open the drawing ({e}). You can download the CAD drawing and open it yourself."
             return f"Opened plan {k + 1} in {Path(cad).stem}."
 
-        def open_blender(plans, k):
+        def open_blender(plans, k, full):
             try:
-                p = add_blend(plans[k])
+                file = add_blend(plans[k], full)
                 if local:
-                    open_with(blender, Path(p["blend"]))
+                    open_with(blender, Path(file))
             except (OSError, RuntimeError, subprocess.SubprocessError) as e:
                 return gr.update(), f"That did not work: {e}"
-            return gr.update(value=p["blend"], visible=True), f"Opened plan {k + 1} in Blender." if local else "The Blender file is ready to download."
+            return gr.update(value=file, visible=True), f"Opened plan {k + 1} in Blender." if local else "The Blender file is ready to download."
 
         area.change(lambda a, plans: gr.skip() if plans else page.empty_sheet(a), [area, made], sheet, show_progress="hidden", trigger_mode="always_last")
         size.change(start_again, [size, area, building], [area, drawing, made, choice, *shown], show_progress="hidden")
         upload.change(take, [upload, area], [building, read, made, choice, *shown], show_progress="hidden")
         mode.change(lambda how: (gr.update(visible=how == BY_ROOM), gr.update(visible=how == BY_NUMBER)), mode, [pick, count], show_progress="hidden")
         button.click(None, js="() => { if (innerWidth <= 900) document.getElementById('sheet').scrollIntoView({block: 'start'}); }")
-        button.click(run, [size, area, building, mode, wish, rooms, seed], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at], model3d, show_progress="hidden")
-        choice.select(pick_plan, made, shown, show_progress="hidden").then(model_of, [made, at], model3d, show_progress="hidden")
-        to_cad.click(open_cad, [made, at], said, show_progress_on=said)
-        to_blender.click(open_blender, [made, at], [get_blend, said], show_progress_on=said)
+        button.click(run, [size, area, building, mode, wish, rooms, seed, furnished], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at, furnished], model3d, show_progress="hidden")
+        choice.select(pick_plan, [made, furnished], shown, show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
+        sheet.select(turn_furniture, [made, at], [furnished, *shown], show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
+        to_cad.click(open_cad, [made, at, furnished], said, show_progress_on=said)
+        to_blender.click(open_blender, [made, at, furnished], [get_blend, said], show_progress_on=said)
     return demo
 
 
