@@ -37,7 +37,7 @@ if __name__ == "__main__":
     data = OUT / app_v2.FLOORS.relative_to(ROOT)
     data.parent.mkdir(parents=True)
     data.write_text("".join(json.dumps(lists_only(f)) + "\n" for f in load_floors(split="train")))
-    for ckpt in (app_v2.DEFAULT_CKPT, app_v2.OUTLINE_CKPT):
+    for ckpt in filter(Path.exists, (app_v2.DEFAULT_CKPT, app_v2.OUTLINE_CKPT, app_v2.KEEP_CKPT)):
         to = OUT / ckpt.relative_to(ROOT)
         to.parent.mkdir(parents=True)
         st = torch.load(ckpt, map_location="cpu", weights_only=False)

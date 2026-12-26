@@ -23,7 +23,7 @@ app_v2.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 planner = app_v2.Planner(app_v2.DEFAULT_CKPT, "cpu")
 if torch.cuda.is_available():
     planner.device = "cuda"
-WEIGHTS = {k: m.to(planner.device) for k, m in (("rooms", planner.model), ("outline", planner.filler)) if m is not None}
+WEIGHTS = {k: m.to(planner.device) for k, m in (("rooms", planner.model), ("outline", planner.filler), ("keep", planner.keeper)) if m is not None}
 
 
 @spaces.GPU(duration=20)
