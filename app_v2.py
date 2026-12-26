@@ -164,6 +164,11 @@ def add_blend(p: dict, furnished: bool = True) -> str:
     return str(path)
 
 
+def name_of(program: str) -> str:
+    """"/Applications/AutoCAD 2026.app" -> "AutoCAD"."""
+    return Path(program).stem.rstrip("0123456789 ")
+
+
 # kind: (label, lowest, highest, at the start)
 ROOMS = {k: (label, *ChosenRoomsSampler.CHOICES[k], start) for k, label, start in (
     ("bedroom", "Bedrooms", 2), ("bath", "Bathrooms and toilets", 1), ("closet", "Closets", 1), ("storage", "Storage rooms", 0),
@@ -217,22 +222,23 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                 sheet = gr.HTML(page.empty_sheet(80), js_on_load=page.SHEET_JS, elem_id="sheet")
                 with gr.Row(visible=False, elem_id="take") as programs:
                     to_keep = gr.Button("Save plan", visible=local)
-                    to_cad = gr.Button(f"Open in {Path(cad).stem}" if cad else "Open in AutoCAD", visible=cad is not None)
+                    to_cad = gr.Button(f"Open in {name_of(cad)}" if cad else "Open in AutoCAD", visible=cad is not None)
                     to_blender = gr.Button("Open in Blender" if local else "Make a Blender file", visible=blender is not None)
-                    gr.HTML("", elem_classes="gap")
-                    get = [gr.DownloadButton(f"Download {what}") for what in ("picture", "sheet to print", "CAD drawing", "3D model")]
-                    get_blend = gr.DownloadButton("Download Blender file", visible=False)
+                    with gr.Row(elem_id="downloads"):
+                        gr.HTML("Download", elem_classes="label")
+                        get = [gr.DownloadButton(what) for what in ("Picture", "Sheet to print", "CAD drawing", "3D model")]
+                        get_blend = gr.DownloadButton("Blender file", visible=False)
                 said = gr.Markdown(elem_id="said")
                 facts = gr.HTML(visible=False)
                 model3d = gr.Model3D(label="3D model: drag to turn, scroll to zoom", clear_color=(1.0, 1.0, 1.0, 1.0), height=480, camera_position=(90, 28, None),
                                      elem_id="model", visible=False)
         shown = [sheet, model3d, facts, programs, *get, get_blend, change, to_keep, said, at]
         is_saved = lambda p: (SAVED_DIR / p["id"]).exists()
-        keep_button = lambda p: gr.update(value="Remove from saved plans" if is_saved(p) else "Save plan")
+        keep_button = lambda p: gr.update(value="Remove from saved" if is_saved(p) else "Save plan")
 
         def saved_button(showing: bool = False):
             n = len(saved.load(SAVED_DIR)) if local else 0
-            return gr.update(value="Back to the new plans" if showing else f"Saved plans ({n})", visible=showing or n > 0)
+            return gr.update(value="Back to new plans" if showing else f"Saved plans ({n})", visible=showing or n > 0)
 
         def show(plans: list[dict], k: int, full: bool, new: bool = False):
             p, files = plans[k], plans[k]["files"][full]
@@ -330,8 +336,8 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
             try:
                 open_with(cad, Path(plans[k]["files"][full]["dxf"]))
             except (OSError, subprocess.SubprocessError) as e:
-                return f"{Path(cad).stem} could not open the drawing ({e}). You can download the CAD drawing and open it yourself."
-            return f"Opened plan {k + 1} in {Path(cad).stem}."
+                return f"{name_of(cad)} could not open the drawing ({e}). You can download the CAD drawing and open it yourself."
+            return f"Opened plan {k + 1} in {name_of(cad)}."
 
         def open_blender(plans, k, full):
             try:
