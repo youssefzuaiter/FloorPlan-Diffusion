@@ -182,6 +182,14 @@ CSS = f"""
 .schedule small.gone {{ color: #a52c17; }}
 .schedule li {{ display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 2px 10px; padding: 5px 6px; margin: 0; border-radius: 4px; color: var(--ink); font-size: 15px; line-height: 1.3; }}
 .schedule li.lit {{ background: #d6e3d9; }}
+.schedule li[role=button] {{ cursor: pointer; }}
+.schedule li.kept {{ box-shadow: inset 0 0 0 2px var(--green); background: #e6efe8; }}
+.schedule li.kept i {{ background: var(--green) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3.2L13 5' fill='none' stroke='white' stroke-width='2.2'/%3E%3C/svg%3E") !important; border-color: var(--green); }}
+.sheet .rooms polygon.kept {{ stroke: var(--green); stroke-width: .12; fill: rgb(23 73 59 / .12); }}
+.keep {{ margin: 12px 6px 0; padding-top: 10px; border-top: 1px solid var(--rule); }}
+.keep p {{ font-size: 14px; line-height: 1.4; color: var(--pencil); margin: 0 0 8px; }}
+.keep button {{ width: 100%; font-size: 15px; font-weight: 600; padding: 10px 12px; border: 0; border-radius: 6px; background: var(--green); color: #fff; cursor: pointer; }}
+.keep button[hidden] {{ display: none; }}
 .schedule i {{ width: 16px; height: 16px; border-radius: 2px; border: 1px solid rgb(29 43 39 / .4); box-sizing: border-box; }}
 .schedule b {{ font: 700 16px/1 var(--din); white-space: nowrap; }}
 
@@ -299,23 +307,28 @@ def _picture(path: str, part: tuple | None = None) -> str:
     return "data:image/png;base64," + base64.b64encode(data).decode()
 
 
-def plan_sheet(p: dict, k: int, of: int, new: bool = False, furnished: bool = True) -> str:
-    """The plan with its rooms beside it, and below each room what fits in it."""
+def plan_sheet(p: dict, k: int, of: int, new: bool = False, furnished: bool = True, can_keep: bool = False, keep=()) -> str:
+    """The plan with its rooms beside it, and below each room what fits in it. `can_keep`: rooms can be marked, to draw only the others again."""
+    mark = lambda i: ' class="kept"' if i in keep else ""
+    press = lambda i, name: f' role="button" tabindex="0" aria-pressed="{str(i in keep).lower()}" aria-label="Keep {escape(name)}"' if can_keep else ""
     left, top, w, h = p["frame"]
-    rooms = "".join(f'<polygon data-room="{i}" points="{" ".join(f"{x:.3f},{y:.3f}" for x, y in shape)}"/>' for i, shape in enumerate(p["shapes"]))
+    rooms = "".join(f'<polygon data-room="{i}"{mark(i)} points="{" ".join(f"{x:.3f},{y:.3f}" for x, y in shape)}"/>' for i, shape in enumerate(p["shapes"]))
 
     def row(i, name, area, g):
         fits, gone = p["fits"].get(i, ("", "")) if furnished else ("", "")
         more = "".join(f"<small{look}>{escape(t)}</small>" for t, look in ((fits, ""), (gone, ' class="gone"')) if t)
-        return f'<li data-room="{i}"><i style="background:{TINT[GROUPS[g]]}"></i><span>{escape(name)}</span><b>{area:.1f} m²</b>{more}</li>'
+        return f'<li data-room="{i}"{mark(i)}{press(i, name)}><i style="background:{TINT[GROUPS[g]]}"></i><span>{escape(name)}</span><b>{area:.1f} m²</b>{more}</li>'
 
     names = "".join(row(*r) for r in p["rooms"])
+    rest = ('<div class="keep"><p>Click the rooms you want to keep.</p><button type="button" data-redraw hidden></button></div>') if can_keep and len(p["rooms"]) > 1 else ""
     return (f'<figure class="sheet{" new" if new else ""}"><div class="edge"><div class="paper"><div class="drawing"><img src="{_picture(p["files"][furnished]["image"])}" alt="Floor plan {k + 1}">'
             f'<svg class="rooms" viewBox="{left:.3f} {top:.3f} {w:.3f} {h:.3f}" aria-hidden="true">{rooms}</svg></div>'
-            f'<div class="schedule"><h3>Rooms<label><input type="checkbox" data-furniture{" checked" if furnished else ""}>Furniture</label></h3><ul>{names}</ul></div></div>{_block([("Plan", _named(p, k) if "saved" in p else f"{k + 1} of {of}"), *p["facts"]])}</div></figure>')
+            f'<div class="schedule"><h3>Rooms<label><input type="checkbox" data-furniture{" checked" if furnished else ""}>Furniture</label></h3><ul>{names}</ul>{rest}</div></div>{_block([("Plan", _named(p, k) if "saved" in p or "before" in p else f"{k + 1} of {of}"), *p["facts"]])}</div></figure>')
 
 
 def _named(p: dict, k: int) -> str:
+    if "before" in p:
+        return "Before"
     return f"Saved {(d := date.fromisoformat(p['saved'][:10])).day} {d:%b}" if "saved" in p else f"Plan {k + 1}"
 
 
@@ -336,9 +349,33 @@ STRIP_JS = """element.addEventListener('click', e => {
 });"""
 
 
-SHEET_JS = """element.addEventListener('change', e => {
-  if (e.target.matches('[data-furniture]')) trigger('select', {index: 0, value: {furniture: e.target.checked}});
+SHEET_JS = """const kept = () => [...element.querySelectorAll('li.kept')].map(r => +r.dataset.room);
+element.addEventListener('change', e => {
+  if (e.target.matches('[data-furniture]')) trigger('select', {index: 0, value: {furniture: e.target.checked, keep: kept()}});
 });
+const tellKept = () => {  // the button under the room list says what will happen
+  const box = element.querySelector('.keep');
+  if (!box) return;
+  const rows = element.querySelectorAll('.schedule li').length, n = kept().length, left = rows - n, b = box.querySelector('button');
+  b.hidden = !n || !left;
+  b.textContent = left === 1 ? 'Redraw the other room' : `Redraw the other ${left} rooms`;
+  box.querySelector('p').textContent = !n ? 'Click the rooms you want to keep.' : left ? `${n} room${n > 1 ? 's stay' : ' stays'} exactly as ${n > 1 ? 'they are' : 'it is'}.` : 'Leave at least one room to draw again.';
+};
+const keepRoom = i => {
+  element.querySelectorAll(`[data-room="${i}"]`).forEach(r => r.classList.toggle('kept'));
+  const row = element.querySelector(`li[data-room="${i}"]`);
+  row.setAttribute('aria-pressed', row.classList.contains('kept'));
+  tellKept();
+};
+element.addEventListener('click', e => {
+  if (e.target.closest('[data-redraw]')) return trigger('retry', {keep: kept()});
+  const room = element.querySelector('.keep') && e.target.closest('[data-room]');
+  if (room) keepRoom(room.dataset.room);
+});
+element.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('li[aria-pressed]')) { e.preventDefault(); keepRoom(e.target.dataset.room); }
+});
+new MutationObserver(m => m.some(x => x.addedNodes.length && !x.target.closest?.('.keep')) && tellKept()).observe(element, {childList: true, subtree: true});
 """ + (Path(__file__).parent / "board.js").read_text()
 
 

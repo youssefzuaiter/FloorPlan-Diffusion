@@ -41,8 +41,8 @@ def test_a_saved_plan_is_a_copy_that_says_the_same(plans, tmp_path):
     old, new = (page.checks(p) for p in (plans[1], back))
     assert old == new and back["fits"] == {k: list(v) for k, v in plans[1]["fits"].items()}
     assert "Saved" in page.plan_sheet(back, 0, 1) and "Saved" in page.strip([back])
-    plan, groups, items = saved.parts(back)
-    assert groups == plans[1]["make"][1] and len(items) == len(plans[1]["make"][2]) and plan["outer"].equals(plans[1]["make"][0]["outer"])
+    old, new = plans[1]["make"], saved.parts(back)
+    assert new["groups"] == old["groups"] and len(new["items"]) == len(old["items"]) and new["plan"]["outer"].equals(old["plan"]["outer"])
 
 
 def test_removed_and_unreadable_plans_are_not_shown_but_not_lost(plans, tmp_path):
@@ -51,7 +51,10 @@ def test_removed_and_unreadable_plans_are_not_shown_but_not_lost(plans, tmp_path
         saved.save(p, folder)
     assert len(saved.load(folder)) == 2
     saved.remove(plans[0], folder)
-    assert [p["id"] for p in saved.load(folder)] == [plans[1]["id"]] and (folder / "removed" / plans[0]["id"] / "plan.png").exists()
+    assert [p["id"] for p in saved.load(folder)] == [plans[1]["id"]] and (folder / plans[0]["id"] / "plan.png").exists()
+    saved.save(plans[0], folder)
+    assert len(saved.load(folder)) == 2
+    saved.remove(plans[0], folder)
     (folder / plans[1]["id"] / "plan.json").write_text("{")
     assert saved.load(folder) == [] and (folder / plans[1]["id"] / "plan.png").exists()
 
