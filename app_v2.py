@@ -26,7 +26,7 @@ import numpy as np
 import torch
 from shapely.geometry import Polygon
 
-from src.v2 import page, words
+from src.v2 import page, saved, words
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import draw_plan, frame, room_names
@@ -45,6 +45,7 @@ DEFAULT_CKPT = ROOT / "outputs" / "v2" / "long80k_e9de381" / "step_080000.pt"
 OUTLINE_CKPT = ROOT / "outputs" / "v2" / "outline40k_d3236f2" / "step_040000.pt"
 FLOORS = ROOT / "data" / "processed" / "v2" / "floors.jsonl"
 OUTPUT_DIR = ROOT / "outputs" / "app_v2"
+SAVED_DIR = ROOT / "outputs" / "saved_plans"
 AHEAD = 8        # plans drawn at the same time
 WANT = 4         # plans to choose from
 KEEP_RUNS = 20   # newest plans kept in outputs/app_v2
@@ -141,24 +142,24 @@ def make(planner: Planner, area: float | None, rooms, seed, on_try=None, outer: 
     for k, r in enumerate(results, 1):
         r["outer"] = outer is not None
         r["furniture"] = furnish(r["plan"], r["groups"])
-        files = {}
+        files = saved.paths(out, f"plan_{k}")
         for furnished in (True, False):
-            pieces, path = r["furniture"]["items"] if furnished else None, out / f"plan_{k}{'' if furnished else '_empty'}"
-            files[furnished] = {name: f"{path}.{kind}" for name, kind in (("image", "png"), ("glb", "glb"), ("dxf", "dxf"), ("pdf", "pdf"), ("blend", "blend"))}
+            pieces = r["furniture"]["items"] if furnished else None
             draw_plan(r["plan"], r["groups"], pieces).save(files[furnished]["image"])
             save_glb(r["plan"], r["groups"], Path(files[furnished]["glb"]), pieces)
             save_dxf(r["plan"], r["groups"], Path(files[furnished]["dxf"]), pieces)
             save_pdf(r["plan"], r["groups"], Path(files[furnished]["pdf"]), pieces,
                      [("Inside area", f"{r['plan']['area_m2']:.1f} m²"), ("Rooms", str(len(r["groups"]))), ("Seed", f"{seed}, plan {k}")])
-        plans.append(describe(r, seed) | {"files": files, "note": note, "fills": outer is not None, "make": (r["plan"], r["groups"], r["furniture"]["items"])})
+        plans.append(describe(r, seed) | {"id": f"{out.name}-plan{k}", "files": files, "note": note, "fills": outer is not None, "make": (r["plan"], r["groups"], r["furniture"]["items"])})
     seconds = time.monotonic() - start  # the whole wait, with furniture and files
     return {"plans": plans, "title": f"{len(plans)} plan{'s' * (len(plans) != 1)} in {seconds:.0f} seconds", "text": ""}
 
 
 def add_blend(p: dict, furnished: bool = True) -> str:
     """The plan's Blender file. Blender needs a few seconds, so it is only made when someone asks for it."""
-    path, (plan, groups, items) = Path(p["files"][furnished]["blend"]), p["make"]
+    path = Path(p["files"][furnished]["blend"])
     if not path.exists():
+        plan, groups, items = saved.parts(p)
         save_blend(plan, groups, path, furniture=items if furnished else None)
     return str(path)
 
@@ -181,13 +182,16 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
     fills = planner.filler is not None
     language_model = words.reader()
     with gr.Blocks(title="Floor plan generator", fill_width=True) as demo:
-        gr.HTML(page.HEADING)
+        with gr.Row(elem_id="head"):
+            gr.HTML(page.HEADING)
+            to_saved = gr.Button(visible=False, scale=0, elem_id="to_saved")
         with gr.Row(elem_id="words", visible=language_model is not None):
             told = gr.Textbox(show_label=False, container=False, max_length=600, scale=1, elem_id="told",
                               placeholder="Describe the home: a flat of about 90 m² for a couple with two children, two bathrooms and a storage room")
             fill = gr.Button("Fill in the form", scale=0)
         heard = gr.Markdown(elem_id="heard", visible=False)
         made, at, building, furnished = gr.State([]), gr.State(0), gr.State(None), gr.State(True)
+        before = gr.State(None)  # the new plans, while the saved ones are shown: (plans, which one)
         with gr.Row():
             with gr.Column(elem_id="form"):
                 gr.HTML("<h2>How big?</h2>")
@@ -212,6 +216,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                 choice = gr.HTML(visible=False, js_on_load=page.STRIP_JS, elem_id="plans")
                 sheet = gr.HTML(page.empty_sheet(80), js_on_load=page.SHEET_JS, elem_id="sheet")
                 with gr.Row(visible=False, elem_id="take") as programs:
+                    to_keep = gr.Button("Save plan", visible=local)
                     to_cad = gr.Button(f"Open in {Path(cad).stem}" if cad else "Open in AutoCAD", visible=cad is not None)
                     to_blender = gr.Button("Open in Blender" if local else "Make a Blender file", visible=blender is not None)
                     gr.HTML("", elem_classes="gap")
@@ -221,17 +226,23 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                 facts = gr.HTML(visible=False)
                 model3d = gr.Model3D(label="3D model: drag to turn, scroll to zoom", clear_color=(1.0, 1.0, 1.0, 1.0), height=480, camera_position=(90, 28, None),
                                      elem_id="model", visible=False)
-        shown = [sheet, model3d, facts, programs, *get, get_blend, change, said, at]
+        shown = [sheet, model3d, facts, programs, *get, get_blend, change, to_keep, said, at]
+        is_saved = lambda p: (SAVED_DIR / p["id"]).exists()
+        keep_button = lambda p: gr.update(value="Remove from saved plans" if is_saved(p) else "Save plan")
+
+        def saved_button(showing: bool = False):
+            n = len(saved.load(SAVED_DIR)) if local else 0
+            return gr.update(value="Back to the new plans" if showing else f"Saved plans ({n})", visible=showing or n > 0)
 
         def show(plans: list[dict], k: int, full: bool, new: bool = False):
             p, files = plans[k], plans[k]["files"][full]
             return (page.plan_sheet(p, k, len(plans), new, full), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
-                    files["image"], files["pdf"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), gr.update(visible=p["fills"]), "", k)
+                    files["image"], files["pdf"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), gr.update(visible=p["fills"] and "saved" not in p), keep_button(p), "", k)
 
         def nothing(how, area_m2, corners, title="", text=""):
             """The sheet before there is a plan, or with the reason why there is none."""
             return (page.board(corners, title, text) if how == BY_BUILDING else page.empty_sheet(area_m2, title, text), gr.update(visible=False), gr.update(visible=False),
-                    gr.update(visible=False), None, None, None, None, gr.update(visible=False), gr.update(visible=False), "", 0)
+                    gr.update(visible=False), None, None, None, None, gr.update(visible=False), gr.update(visible=False), gr.skip(), "", 0)
 
         def fill_in(text, how_big):
             """The form from a description. A building that is being drawn keeps its size."""
@@ -290,6 +301,31 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
             full = bool(event.value["furniture"])
             return full, *show(plans, k, full)
 
+        def turn_saved(plans, k, new, how, area_m2, corners, full):
+            """Save the plan on the sheet, or take it out again. While the saved plans are shown, the next one takes its place."""
+            (saved.remove if is_saved(plans[k]) else saved.save)(plans[k], SAVED_DIR)
+            if "saved" not in plans[k]:
+                text = "Saved. You find it under Saved plans, at the top." if is_saved(plans[k]) else "Removed from the saved plans."
+                some = {to_keep: keep_button(plans[k]), said: text}
+                return gr.skip(), saved_button(), gr.skip(), gr.skip(), *[some.get(c, gr.skip()) for c in shown]
+            left = saved.load(SAVED_DIR)
+            if not left:
+                return look_at_saved(plans, k, new, how, area_m2, corners, full)
+            k = min(k, len(left) - 1)
+            return gr.skip(), saved_button(True), left, gr.update(value=page.strip(left, k), visible=True), *show(left, k, full)
+
+        def look_at_saved(plans, k, new, how, area_m2, corners, full):
+            """The saved plans in the place of the new ones, or back."""
+            if new is None:
+                kept = saved.load(SAVED_DIR)
+                if not kept:
+                    return None, saved_button(), plans, gr.skip(), *[gr.skip() for _ in shown]
+                return (plans, k), saved_button(True), kept, gr.update(value=page.strip(kept), visible=True), *show(kept, 0, full, new=True)
+            plans, k = new
+            if not plans:
+                return None, saved_button(), [], gr.update(visible=False), *nothing(how, area_m2, corners)
+            return None, saved_button(), plans, gr.update(value=page.strip(plans, k), visible=True), *show(plans, k, full, new=True)
+
         def open_cad(plans, k, full):
             try:
                 open_with(cad, Path(plans[k]["files"][full]["dxf"]))
@@ -319,6 +355,14 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
         button.click(run, [size, area, building, mode, wish, rooms, seed, furnished], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at, furnished], model3d, show_progress="hidden")
         choice.select(pick_plan, [made, furnished], shown, show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
         sheet.select(turn_furniture, [made, at], [furnished, *shown], show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
+        look = [sheet.edit, upload.upload, upload.clear, change.click, size.change, button.click]  # all of these show something new
+        for event in look:
+            event(lambda: (None, saved_button()), None, [before, to_saved], show_progress="hidden")
+        demo.load(saved_button, None, to_saved, show_progress="hidden")
+        to_keep.click(turn_saved, [made, at, before, size, area, building, furnished], [before, to_saved, made, choice, *shown], show_progress="hidden").then(
+            model_of, [made, at, furnished], model3d, show_progress="hidden")
+        to_saved.click(look_at_saved, [made, at, before, size, area, building, furnished], [before, to_saved, made, choice, *shown], show_progress="hidden").then(
+            model_of, [made, at, furnished], model3d, show_progress="hidden")
         to_cad.click(open_cad, [made, at, furnished], said, show_progress_on=said)
         to_blender.click(open_blender, [made, at, furnished], [get_blend, said], show_progress_on=said)
     return demo
@@ -341,7 +385,7 @@ def main(argv=None) -> int:
     planner = Planner(args.ckpt, args.device, args.outline_ckpt)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"ready on {planner.device}")
-    build_demo(planner, local=not args.share).launch(server_name="127.0.0.1", server_port=args.port, share=args.share, allowed_paths=[str(OUTPUT_DIR)],
+    build_demo(planner, local=not args.share).launch(server_name="127.0.0.1", server_port=args.port, share=args.share, allowed_paths=[str(OUTPUT_DIR), str(SAVED_DIR)],
                                                          max_file_size="10mb",
                                                          theme=page.theme(), css=page.CSS, head=page.HEAD, footer_links=[])
     return 0
