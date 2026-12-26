@@ -189,7 +189,8 @@ class CornerDenoiser(nn.Module):
         # identity come from embeddings, not from the position, so the result is the same and much faster.
         full_shape, valid = x.shape, b["valid"]
         n = int(valid.sum(1).max())
-        keep = torch.argsort((~valid).int(), dim=1, stable=True)[:, :n]
+        padding = (~valid).int()  # on a Mac's graphics card the sorted positions once came back as garbage: sorted on the processor there
+        keep = torch.argsort(padding.cpu() if x.device.type == "mps" else padding, dim=1, stable=True)[:, :n].to(x.device)
         x = x.gather(1, keep[..., None].expand(-1, -1, 2))
         b = {k: v.gather(1, keep) if v.dim() == 2 else v for k, v in b.items()}
         ra = self.room_area(b["room_area"])
