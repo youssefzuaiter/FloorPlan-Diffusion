@@ -85,3 +85,39 @@ The 93 check homes in a given building are the same as before. The other check h
 Same wishes, same seed (420000), but not the same homes: **188 instead of 190, and 76 of them identical**. Why the rest came out differently was not found out; the 39 development
 homes, made again in the same way, were all identical. 187 of the 188 have a usable outside. No trained model has redrawn any check home, old or new, so nothing about the result
 was known when the new ones took their place.
+
+## Result of the second run (26 December 2026)
+
+Free Colab T4, 71 minutes of training, code `96b299a`. Measured once per check, in the notebook, and counted again from the saved files.
+
+| | Target | Result | |
+|---|---|---|---|
+| Check at step 10,000, development homes | 10 % of the drawings | 14.1 % (44 of 312) | went on |
+| **In the building of the old plan**, within 32 tries | 80 % | **76.1 %** (143 of 188) [69.5–81.6] | **missed** |
+| **In a given building**, within 32 tries | 80 % | **91.4 %** (85 of 93) [83.9–95.6] | **met** |
+
+So the app offers to keep rooms **only for plans in a building that was drawn or uploaded**, as registered (point 5). For plans by area it does not.
+
+**Which step** (development homes, 8 drawings each):
+
+| Step | In the building of the old plan | In a given building | Together |
+|---|---|---|---|
+| 10,000 | 48 of 312 | 42 of 152 | 90 of 464 |
+| 20,000 | 69 | 49 | 118 |
+| 30,000 | 92 | 75 | 167 |
+| **40,000 (used)** | 97 | 70 | **167** |
+
+30,000 and 40,000 are equal; the notebook takes the later one. The validation loss rose from 0.114 to 0.140 on the way, while more and more drawings passed: as in the outline
+training, it says little about finished plans.
+
+| Check homes, a plan within | 1 | 2 | 4 | 8 | 16 | 32 tries |
+|---|---|---|---|---|---|---|
+| In the building of the old plan | 14.4 % | 26.1 % | 42.0 % | 54.8 % | 66.5 % | 76.1 % |
+| In a given building | 41.9 % | 51.6 % | 63.4 % | 77.4 % | 84.9 % | 91.4 % |
+
+- **The more rooms stay, the harder it gets.** In the building of the old plan: 43 of 47 homes with one room kept, 30 of 35 with two, 29 of 39 with three, 41 of 67 with four or
+  more. In a given building: 24 of 24, 34 of 37, 19 of 21, 8 of 11.
+- One or two rooms kept in the building of the old plan would be 73 of 82 (89 %). **This was only seen afterwards**, so it is an idea to check on new homes, not a passed target.
+- **The other rooms really change:** they cover their old place by 26 % and 34 % (median). In 5 homes of each kind the new plan is almost the old one (over 90 %).
+- **Large halls:** 45 of the 143 and 24 of the 85 plans, because the check stops at the first plan that passes. The app goes on and shows such a plan only when it finds no other.
+- These are plans of the app for validation outlines, with rooms picked at random, not a final test and not the choices of real people.

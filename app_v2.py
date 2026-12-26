@@ -6,11 +6,12 @@ drawing out; opens a plan in AutoCAD (or another CAD program) and Blender when t
 
 The model (src/v2) draws room shapes, src/v2/build.py turns them into a building, and every plan is checked. If a plan
 fails a check, another one is drawn, up to 32 times. Ask for a number of rooms, or choose which rooms. With weights trained on
-outlines (src.v2.train --outline), the plans can fill a building outline, drawn on the page or from a .dxf file. With Ollama on this
-computer, the form can be filled in from a description. Version 1 (pixels) is still in app.py.
+outlines (src.v2.train --outline), the plans can fill a building outline, drawn on the page or from a .dxf file; with weights
+trained to keep rooms (--keep), some rooms of such a plan can stay while the others are drawn again. With Ollama on this computer, the
+form can be filled in from a description. Version 1 (pixels) is still in app.py.
 
-Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt). Outlines need their own weights
-(--outline_ckpt); without them the upload is hidden.
+Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt). Outlines and keeping rooms need their
+own weights (--outline_ckpt, --keep_ckpt); without them these parts of the page are hidden.
 """
 
 import argparse
@@ -47,7 +48,7 @@ OUTLINE_CKPT = ROOT / "outputs" / "v2" / "outline40k_d3236f2" / "step_040000.pt"
 FLOORS = ROOT / "data" / "processed" / "v2" / "floors.jsonl"
 OUTPUT_DIR = ROOT / "outputs" / "app_v2"
 SAVED_DIR = ROOT / "outputs" / "saved_plans"
-KEEP_CKPT = ROOT / "outputs" / "v2" / "keep40k" / "keep.pt"
+KEEP_CKPT = ROOT / "outputs" / "v2" / "keep40k-2_96b299a" / "step_040000.pt"
 AHEAD = 8        # plans drawn at the same time
 WANT = 4         # plans to choose from
 KEEP_RUNS = 20   # newest plans kept in outputs/app_v2
@@ -268,7 +269,8 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
 
         def show(plans: list[dict], k: int, full: bool, new: bool = False, keep=()):
             p, files = plans[k], plans[k]["files"][full]
-            return (page.plan_sheet(p, k, len(plans), new, full, keeps, keep), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
+            # rooms can only be kept in a building that was given: for plans by area it missed its target (docs/v2_keep_rooms.md)
+            return (page.plan_sheet(p, k, len(plans), new, full, keeps and p["fills"], keep), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
                     files["image"], files["pdf"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), gr.update(visible=p["fills"] and "saved" not in p), keep_button(p), "", k)
 
         def nothing(how, area_m2, corners, title="", text=""):

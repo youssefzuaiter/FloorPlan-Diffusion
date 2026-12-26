@@ -133,14 +133,34 @@ def test_the_page_draws_the_rest_again_and_keeps_the_old_plan_to_compare(tmp_pat
             asked.append((keep, done["outer"], len(done["drawn"])))
             return [self.result(k) for k in range(self.found)]
 
-    old = app_v2.make(Fake(), 51, 5, 7)["plans"][0]
+    building = plan["outer"]
+    old = app_v2.make(Fake(), 51, 5, 7, outer=building)["plans"][0]
     assert "data-redraw" in page.plan_sheet(old, 0, 1, can_keep=True) and "data-redraw" not in page.plan_sheet(old, 0, 1)
     assert page.plan_sheet(old, 0, 1, can_keep=True, keep=[1, 4]).count('class="kept"') == 4  # in the list and in the drawing
     calls = {f.fn.__name__: f.fn for f in app_v2.build_demo(Fake()).fns.values() if f.fn}
     event = type("E", (), {"keep": [4, 1]})()
     found, _, sheet, *_ = calls["draw_rest"]([old], 0, True, event, progress=lambda *a, **k: None)
-    assert asked == [([1, 4], None, 5)] and len(found) == 3 and "before" in found[0] and "Before" in page.strip(found)
+    assert asked == [([1, 4], building, 5)] and len(found) == 3 and "before" in found[0] and "Before" in page.strip(found)
     assert ("The rooms you kept", "2, unchanged") in found[1]["checks"] and "Rooms kept" in sheet and "Seed" not in sheet
     Fake.found = 0
     made, *_, said, at = calls["draw_rest"]([old], 0, True, event, progress=lambda *a, **k: None)
     assert "plans" not in str(made) and "No other plan fits around these rooms in 32 tries" in said
+
+
+def test_rooms_can_only_be_kept_in_a_building_that_was_given(tmp_path, monkeypatch):
+    """Around rooms of a plan by area, too few homes got a new plan in the check (76.1 %, the target was 80 %): not offered."""
+    import app_v2
+    monkeypatch.setattr(app_v2, "OUTPUT_DIR", tmp_path / "runs")
+    monkeypatch.setattr(app_v2, "SAVED_DIR", tmp_path / "saved")
+    plan = build_plan(SHAPES, G, 51.0)
+
+    class Fake:
+        device, area_range, filler, keeper = "cpu", (25, 190), "weights", "weights"
+        usual_area = lambda self, rooms: (30, 60)
+        plans = lambda self, *a, **k: [{"area": 51, "rooms": 5, "tries": 1, "plan": plan, "groups": plan["groups"], "types": [""] * 5, "drawn": [ccw(s) for s in SHAPES]}]
+
+    sheet = lambda planner, p: {f.fn.__name__: f.fn for f in app_v2.build_demo(planner).fns.values() if f.fn}["pick_plan"]([p], True, type("E", (), {"index": 0})())[0]
+    by_area, in_building = (app_v2.make(Fake(), 51, 5, 7, outer=o)["plans"][0] for o in (None, plan["outer"]))
+    assert "data-redraw" in sheet(Fake(), in_building) and "data-redraw" not in sheet(Fake(), by_area)
+    monkeypatch.setattr(Fake, "keeper", None)
+    assert "data-redraw" not in sheet(Fake(), in_building)  # no weights for it
