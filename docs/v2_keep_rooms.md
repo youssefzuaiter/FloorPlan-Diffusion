@@ -77,8 +77,11 @@ This makes the promise of the app smaller: the kept rooms and the building stay,
 1. **Check at step 10,000:** at least **10 %** of the drawings for the 39 development homes pass (8 drawings each, seed 571000). If not, the run stops. Later than in the first run, because
    the model was still learning at step 5,000, and stricter, because at 6 % the 80 % below would be out of reach.
 2. **Which step:** as before, on the development homes (seeds 571100, 571200).
-3. **In the building of the old plan** (the 190 homes from made-up wishes): **at least 80 %** within 32 tries, kept rooms and outside unchanged. Homes without a usable outside count too.
+3. **In the building of the old plan** (the 188 homes from made-up wishes): **at least 80 %** within 32 tries, kept rooms and outside unchanged. Homes without a usable outside count too.
 4. **In a given building** (the 93 homes): **at least 80 %** within 32 tries.
 5. If 3 or 4 is missed, the app does not offer to keep rooms for that kind of request.
 
-The check homes are the same as before and still unused.
+The 93 check homes in a given building are the same as before. The other check homes had to be made again, because the outside of the building has to be stored with them.
+Same wishes, same seed (420000), but not the same homes: **188 instead of 190, and 76 of them identical**. Why the rest came out differently was not found out; the 39 development
+homes, made again in the same way, were all identical. 187 of the 188 have a usable outside. No trained model has redrawn any check home, old or new, so nothing about the result
+was known when the new ones took their place.
