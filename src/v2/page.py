@@ -52,6 +52,13 @@ CSS = f"""
 .gradio-container > .main {{ max-width: 1500px; margin: 0 auto; padding: 20px 28px 48px !important; }}
 .gradio-container :is(button, input, summary, [tabindex]):focus-visible {{ outline: 3px solid var(--green) !important; outline-offset: 2px; }}
 
+/* a description in words */
+#words {{ gap: 10px; align-items: stretch; margin-top: 2px; }}
+#told textarea, #told input {{ font-size: 16px; padding: 11px 14px !important; border: 1px solid var(--rule) !important; border-radius: 6px; background: #fff !important; color: var(--ink); min-height: 46px; }}
+#told textarea::placeholder, #told input::placeholder {{ color: #5b6d64; opacity: 1; }}
+#words button {{ min-width: 168px; }}
+#heard, #heard p {{ color: var(--ink); margin: 0; }}
+
 /* heading */
 .top {{ display: flex; align-items: center; gap: 16px; color: var(--ink); }}
 .top svg {{ width: 46px; height: 46px; flex: none; }}
@@ -204,6 +211,7 @@ CSS = f"""
   .schedule ul {{ columns: 1; }}
   #take > * {{ flex: 1 1 auto !important; }} #take .gap {{ display: none; }} #take button, #take a {{ width: 100%; }}
   .top h1 {{ font-size: 26px; }}
+  #words {{ flex-wrap: wrap; }} #words > * {{ flex: 1 1 100% !important; }}
 }}
 """
 
