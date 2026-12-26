@@ -11,7 +11,8 @@ Per floor:
   total_area ()      float  log(total area m²)
   outline   (M, 2)   float  corners of the building's inner outline (src/v2/outline.py), counter-clockwise, like corners
   outline_valid (M,) bool   real outline corner; all False = no outline given
-Augmentation (train): the 8 symmetries of the square, and a random order of the rooms.
+Augmentation (train): the 8 symmetries of the square, a random order of the rooms, and if asked for, homes made up to
+`stretch` longer or shorter and wider or narrower.
 """
 
 from __future__ import annotations
@@ -84,12 +85,20 @@ def encode(floor: dict, sym: int = 0, order: list[int] | None = None) -> dict[st
     }
 
 
+def stretched(floor: dict, by: np.ndarray) -> dict:
+    """The home with x and y multiplied by the two numbers in `by`: walls stay straight, rooms stay next to each other."""
+    by = by * min(1.0, COORD_SCALE / max(np.abs(np.asarray(r["corners"]) * by).max() for r in floor["rooms"]))  # never beyond the canvas
+    size, grow = float(by[0] * by[1]), lambda c: (np.asarray(c, float) * by).tolist()
+    rooms = [r | {"corners": grow(r["corners"]), "area_m2": r["area_m2"] * size} for r in floor["rooms"]]
+    return floor | {"rooms": rooms, "area_m2": floor["area_m2"] * size} | ({"outline": grow(floor["outline"])} if floor.get("outline") else {})
+
+
 class FloorDataset(Dataset):
-    def __init__(self, split: str, path: Path = OUT / "floors.jsonl", augment: bool = False, seed: int = 0, outlines: bool = False):
+    def __init__(self, split: str, path: Path = OUT / "floors.jsonl", augment: bool = False, seed: int = 0, outlines: bool = False, stretch: float = 0.0):
         self.floors = load_floors(path, split)
         if outlines:
             self.floors = [fl | {"outline": outline_of([r["corners"] for r in fl["rooms"]])} for fl in self.floors]
-        self.augment = augment
+        self.augment, self.stretch = augment, stretch
         self.rng = np.random.default_rng(seed)
 
     def __len__(self) -> int:
@@ -98,6 +107,8 @@ class FloorDataset(Dataset):
     def __getitem__(self, i: int) -> dict[str, torch.Tensor]:
         fl = self.floors[i]
         if self.augment:
+            if self.stretch:
+                fl = stretched(fl, np.exp(self.rng.uniform(-self.stretch, self.stretch, 2)))
             sym = int(self.rng.integers(8))
             order = list(self.rng.permutation(len(fl["rooms"])))
             return encode(fl, sym, order)

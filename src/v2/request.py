@@ -53,17 +53,19 @@ def finish(program: dict, drawn: list, area: float, outer: Polygon | None = None
     return {"plan": plan, "groups": plan["groups"], "asked": groups, "types": types, "polygons_m": layout["polygons_m"], "drawn": drawn}
 
 
-def around(done: dict, keep: list[int]) -> dict:
-    """The program for new plans in which some rooms of a finished plan stay as they are: name, place and walls."""
-    rooms = []
+def around(done: dict, keep: list[int], outer: Polygon | None = None) -> dict:
+    """The program for new plans in which some rooms of a finished plan stay as they are: name, place and walls. The whole plan
+    is moved so that its middle is at (0, 0), as in the training homes, unless it fills an outline (`outer`)."""
+    rooms, (x0, y0, x1, y1) = [], unary_union(done["plan"]["rooms"]).bounds
+    move = np.array([0.0, 0.0]) if outer is not None else -np.array([x0 + x1, y0 + y1]) / 2
     for i, (room, cell, group, kind, was) in enumerate(zip(done["plan"]["rooms"], done["plan"]["cells"], done["groups"], done["types"], done["drawn"])):
-        r = {"group": group, "type": kind, "area_m2": room.area, "corners": np.asarray(was).tolist()}
+        r = {"group": group, "type": kind, "area_m2": room.area, "corners": (np.asarray(was) + move).tolist()}
         if i in keep:
             c = ring(Polygon(room.exterior).simplify(0.001))  # starts at the corner the model started with: it is used to one order
             c = np.roll(c, -int(np.argmin(np.hypot(*(c - np.asarray(was)[0]).T))), axis=0)
-            r |= {"corners": c.tolist() if len(c) <= MAX_CORNERS else r["corners"], "keep": list(cell.exterior.coords)}
+            r |= {"corners": (c + move).tolist() if len(c) <= MAX_CORNERS else r["corners"], "keep": (np.array(cell.exterior.coords) + move).tolist()}
         rooms.append(r)
-    return {"area_m2": sum(r["area_m2"] for r in rooms), "rooms": rooms}
+    return {"area_m2": sum(r["area_m2"] for r in rooms), "rooms": rooms} | ({} if outer is None else {"outline": ring(inside_of(outer)).tolist()})
 
 
 def fulfil(model, requests: list[tuple[float, int]], sampler: RoomProgramSampler, max_tries: int = MAX_TRIES,

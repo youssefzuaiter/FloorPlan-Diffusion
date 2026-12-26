@@ -31,6 +31,7 @@ class ModelConfig:
     max_corners: int = MAX_CORNERS
     within_room_layers: str = "alternate"  # "alternate": every other layer attends only within its room
     outline: bool = False  # the model can be given the building's outline
+    keep: bool = False     # some rooms can be given finished: the model draws the others around them
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -157,6 +158,8 @@ class CornerDenoiser(nn.Module):
         self.blocks = nn.ModuleList(Block(cfg) for _ in range(cfg.layers))
         if cfg.outline:
             self.outline_in = OutlineInput(d, cfg.layers)
+        if cfg.keep:
+            self.kept_emb = nn.Parameter(torch.zeros(d))  # starts at zero, so older weights start unchanged
         self.out_norm = nn.LayerNorm(d)
         self.out = nn.Linear(d, 2)
         nn.init.zeros_(self.out.weight)
@@ -177,7 +180,8 @@ class CornerDenoiser(nn.Module):
 
     def forward(self, x: torch.Tensor, t: torch.Tensor, b: dict[str, torch.Tensor],
                 drop_cond: torch.Tensor | None = None) -> torch.Tensor:
-        """x: (B, T, 2) noisy corners; t: (B,) timesteps; drop_cond: (B,) bool, True = use null area conditions."""
+        """x: (B, T, 2) noisy corners; t: (B,) timesteps; drop_cond: (B,) bool, True = use null area conditions.
+        b["kept"]: (B, T) bool, corners of finished rooms. Their x is the real corner, without noise."""
         cfg = self.cfg
         outline, on = b.get("outline"), b.get("outline_valid")
         b = {k: v for k, v in b.items() if not k.startswith("outline")}
@@ -196,6 +200,8 @@ class CornerDenoiser(nn.Module):
             ta = torch.where(m, self.null_total_area.expand_as(ta), ta)
         h = (self.inp(x) + self.room_emb(b["room_idx"]) + self.corner_emb(b["corner_idx"])
              + self.ncorner_emb(b["n_corners"]) + self.group_emb(b["group"]) + ra + ta)
+        if cfg.keep and "kept" in b:
+            h = h + b["kept"][..., None] * self.kept_emb
         temb = self.time(sinusoidal(t, cfg.dim))
         seen = None
         if cfg.outline and on is not None and bool(on.any()):
