@@ -1,4 +1,4 @@
-"""3D model (GLB) of a finished plan: walls 2.8 m high, door heads and window sills, glass, and coloured room floors.
+"""3D model (GLB) of a finished plan: walls 2.8 m high, door heads and window sills, glass, coloured room floors, furniture.
 
 Every outline in a finished plan is right-angled, so each part is split into rectangles and each rectangle becomes a box.
 glTF axes: x right, y up, z towards the viewer; z is the plan's downward axis, so the model is not mirrored.
@@ -41,6 +41,10 @@ def _solid(parts: list[tuple], color: str, alpha: float = 1.0) -> trimesh.Trimes
             b = trimesh.creation.box((x1 - x0, high - low, y1 - y0))
             b.apply_translation(((x0 + x1) / 2, (low + high) / 2, (y0 + y1) / 2))
             boxes.append(b)
+    return _painted(boxes, color, alpha)
+
+
+def _painted(boxes: list[trimesh.Trimesh], color: str, alpha: float = 1.0) -> trimesh.Trimesh | None:
     if not boxes:
         return None
     m = trimesh.util.concatenate(boxes)
@@ -53,7 +57,27 @@ def _solid(parts: list[tuple], color: str, alpha: float = 1.0) -> trimesh.Trimes
     return m
 
 
-def build_scene(plan: dict, groups: list[int], height: float = CEILING_HEIGHT_M) -> trimesh.Scene:
+def _pieces(items: list, dx: float, dy: float) -> dict[str, trimesh.Trimesh]:
+    """All furniture, one mesh per colour. `dx`, `dy`: how far the plan is moved."""
+    from src.v2.furniture import ALPHA  # noqa: PLC0415 (furnish.py needs this module)
+
+    by_color: dict[str, list] = {}
+    for item in items:
+        for shape, x0, y0, z0, x1, y1, z1, color in item.of.parts:
+            a, b, c, d = item.rect(x0, y0, x1, y1)
+            size = (c - a, z1 - z0, d - b)
+            if shape == "oval":
+                part = trimesh.creation.cylinder(radius=0.5, height=1.0, sections=20)
+                part.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, (1, 0, 0)))
+                part.apply_scale(size)
+            else:
+                part = trimesh.creation.box(size)
+            part.apply_translation(((a + c) / 2 + dx, FLOOR_M + (z0 + z1) / 2, (b + d) / 2 + dy))
+            by_color.setdefault(color, []).append(part)
+    return {f"furniture_{k}": _painted(parts, color, ALPHA.get(color, 1.0)) for k, (color, parts) in enumerate(by_color.items())}
+
+
+def build_scene(plan: dict, groups: list[int], height: float = CEILING_HEIGHT_M, furniture: list | None = None) -> trimesh.Scene:
     x0, y0, x1, y1 = plan["outer"].bounds
     move = lambda g: shapely.affinity.translate(g, -(x0 + x1) / 2, -(y0 + y1) / 2)
     doors = [move(o["box"]) for o in plan["doors"] + plan["entrances"]]
@@ -69,6 +93,7 @@ def build_scene(plan: dict, groups: list[int], height: float = CEILING_HEIGHT_M)
              "glass": _solid([(_pane(w), SILL_M, OPENING_HEIGHT_M) for w in windows], "#9fd0ee", 0.45)}
     for k, (r, g) in enumerate(zip(rooms, groups)):
         parts[f"floor_{k}_{GROUPS[g]}"] = _solid([(r, 0, FLOOR_M)], FLOOR[GROUPS[g]])
+    parts |= _pieces(furniture or [], -(x0 + x1) / 2, -(y0 + y1) / 2)
     scene = trimesh.Scene()
     for name, m in parts.items():
         if m is not None:
@@ -84,6 +109,6 @@ def _pane(window) -> shapely.Polygon:
     return shapely.box((a + c) / 2 - 0.02, b, (a + c) / 2 + 0.02, d)
 
 
-def save_glb(plan: dict, groups: list[int], path: Path) -> Path:
-    build_scene(plan, groups).export(path)
+def save_glb(plan: dict, groups: list[int], path: Path, furniture: list | None = None) -> Path:
+    build_scene(plan, groups, furniture=furniture).export(path)
     return path

@@ -79,8 +79,8 @@ def test_page_shows_the_plans_or_says_clearly_that_none_was_found(plan, tmp_path
     good = app_v2.make(Fake(), 54, 4, 7)["plans"]
     assert len(good) == 2 and "passed on try 2" in good[0]["title"] and "passed on try 3" in good[1]["title"]
     assert ("Number of rooms", "4 of 4") in good[0]["checks"] and not any("from a hall" in what for what, _ in good[0]["checks"])
-    files = {p[kind] for p in good for kind in ("image", "glb", "dxf")}
-    assert len(files) == 6 and all(Path(f).stat().st_size for f in files)  # every plan has its own picture, 3D model and CAD drawing
+    files = {p["files"][full][kind] for p in good for full in (True, False) for kind in ("image", "glb", "dxf")}
+    assert len(files) == 12 and all(Path(f).stat().st_size for f in files)  # every plan has its own picture, 3D model and CAD drawing
     assert good[0]["note"] == "" and "unusual" in app_v2.make(Fake(), 100, 4, 7)["plans"][0]["note"]
     sheet, below, choices = page.plan_sheet(good[1], 1, 2), page.checks(good[1]), page.strip(good, 1)
     assert "2 of 2" in sheet and "54.0 m²" in sheet and "4 of 4" in below and choices.count("<button") == 2
@@ -179,11 +179,11 @@ def test_the_program_buttons_open_the_plan_on_the_sheet(monkeypatch):
     monkeypatch.setattr(app_v2, "cad_program", lambda: "/Applications/Some CAD.app")
     monkeypatch.setattr(app_v2, "blender_program", lambda: "/Applications/Blender.app")
     monkeypatch.setattr(app_v2, "open_with", lambda program, file: opened.append((program, str(file))))
-    monkeypatch.setattr(app_v2, "add_blend", lambda p: p)
+    monkeypatch.setattr(app_v2, "add_blend", lambda p, full: p["files"][full]["blend"])
     calls = {f.fn.__name__: f.fn for f in app_v2.build_demo(Fake()).fns.values() if f.fn}
-    plans = [{"dxf": f"{k}.dxf", "blend": f"{k}.blend"} for k in range(3)]
-    assert calls["open_cad"](plans, 2) == "Opened plan 3 in Some CAD."
-    assert calls["open_blender"](plans, 1)[1] == "Opened plan 2 in Blender."
-    assert opened == [("/Applications/Some CAD.app", "2.dxf"), ("/Applications/Blender.app", "1.blend")]
+    plans = [{"files": {full: {kind: f"{k}{'' if full else '_empty'}.{kind}" for kind in ("dxf", "blend")} for full in (True, False)}} for k in range(3)]
+    assert calls["open_cad"](plans, 2, True) == "Opened plan 3 in Some CAD."
+    assert calls["open_blender"](plans, 1, False)[1] == "Opened plan 2 in Blender."
+    assert opened == [("/Applications/Some CAD.app", "2.dxf"), ("/Applications/Blender.app", "1_empty.blend")]
     monkeypatch.setattr(app_v2, "open_with", lambda *a: (_ for _ in ()).throw(OSError("not found")))
-    assert "could not open" in calls["open_cad"](plans, 0) and "did not work" in calls["open_blender"](plans, 0)[1]
+    assert "could not open" in calls["open_cad"](plans, 0, True) and "did not work" in calls["open_blender"](plans, 0, True)[1]

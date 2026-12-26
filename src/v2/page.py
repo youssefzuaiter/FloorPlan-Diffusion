@@ -138,10 +138,16 @@ CSS = f"""
 #said, #said p {{ color: var(--ink); margin: 0; }}
 
 /* the rooms, on the sheet beside the drawing */
-.schedule {{ width: 236px; border-left: 1.5px solid var(--ink); padding: 14px 10px; overflow: auto; max-height: clamp(360px, 57vh, 640px); box-sizing: border-box; }}
+.schedule {{ width: 262px; border-left: 1.5px solid var(--ink); padding: 14px 10px; overflow: auto; max-height: clamp(360px, 57vh, 640px); box-sizing: border-box; }}
 .schedule h3, .checks h3 {{ font: 700 19px/1.2 var(--din); margin: 0 6px 8px; color: var(--ink); }}
 .schedule ul, .checks ul {{ list-style: none; margin: 0; padding: 0; }}
-.schedule li {{ display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 10px; padding: 5px 6px; margin: 0; border-radius: 4px; color: var(--ink); font-size: 15px; line-height: 1.3; }}
+.schedule h3 {{ display: flex; justify-content: space-between; align-items: center; }}
+.schedule h3 label {{ display: flex; align-items: center; gap: 7px; font: 400 15px/1 "IBM Plex Sans", system-ui; cursor: pointer; }}
+.schedule h3 input {{ appearance: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; border: 1.5px solid var(--ink); background: radial-gradient(circle at 9px 50%, var(--ink) 5.5px, transparent 6px) #fff; cursor: pointer; }}
+.schedule h3 input:checked {{ background: radial-gradient(circle at 22px 50%, #fff 5.5px, transparent 6px) var(--green); border-color: var(--green); }}
+.schedule small {{ grid-column: 2 / 4; font-size: 13.5px; line-height: 1.35; color: var(--pencil); margin-top: -2px; }}
+.schedule small.gone {{ color: #a52c17; }}
+.schedule li {{ display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 2px 10px; padding: 5px 6px; margin: 0; border-radius: 4px; color: var(--ink); font-size: 15px; line-height: 1.3; }}
 .schedule li.lit {{ background: #d6e3d9; }}
 .schedule i {{ width: 16px; height: 16px; border-radius: 2px; border: 1px solid rgb(29 43 39 / .4); box-sizing: border-box; }}
 .schedule b {{ font: 700 16px/1 var(--din); white-space: nowrap; }}
@@ -245,21 +251,27 @@ def _picture(path: str, part: tuple | None = None) -> str:
     return "data:image/png;base64," + base64.b64encode(data).decode()
 
 
-def plan_sheet(p: dict, k: int, of: int, new: bool = False) -> str:
-    """The plan with its rooms beside it."""
+def plan_sheet(p: dict, k: int, of: int, new: bool = False, furnished: bool = True) -> str:
+    """The plan with its rooms beside it, and below each room what fits in it."""
     left, top, w, h = p["frame"]
     rooms = "".join(f'<polygon data-room="{i}" points="{" ".join(f"{x:.3f},{y:.3f}" for x, y in shape)}"/>' for i, shape in enumerate(p["shapes"]))
-    names = "".join(f'<li data-room="{i}"><i style="background:{TINT[GROUPS[g]]}"></i>{escape(name)}<b>{area:.1f} m²</b></li>' for i, name, area, g in p["rooms"])
-    return (f'<figure class="sheet{" new" if new else ""}"><div class="edge"><div class="paper"><div class="drawing"><img src="{_picture(p["image"])}" alt="Floor plan {k + 1}">'
+
+    def row(i, name, area, g):
+        fits, gone = p["fits"].get(i, ("", "")) if furnished else ("", "")
+        more = "".join(f"<small{look}>{escape(t)}</small>" for t, look in ((fits, ""), (gone, ' class="gone"')) if t)
+        return f'<li data-room="{i}"><i style="background:{TINT[GROUPS[g]]}"></i><span>{escape(name)}</span><b>{area:.1f} m²</b>{more}</li>'
+
+    names = "".join(row(*r) for r in p["rooms"])
+    return (f'<figure class="sheet{" new" if new else ""}"><div class="edge"><div class="paper"><div class="drawing"><img src="{_picture(p["files"][furnished]["image"])}" alt="Floor plan {k + 1}">'
             f'<svg class="rooms" viewBox="{left:.3f} {top:.3f} {w:.3f} {h:.3f}" aria-hidden="true">{rooms}</svg></div>'
-            f'<div class="schedule"><h3>Rooms</h3><ul>{names}</ul></div></div>{_block([("Plan", f"{k + 1} of {of}"), *p["facts"]])}</div></figure>')
+            f'<div class="schedule"><h3>Rooms<label><input type="checkbox" data-furniture{" checked" if furnished else ""}>Furniture</label></h3><ul>{names}</ul></div></div>{_block([("Plan", f"{k + 1} of {of}"), *p["facts"]])}</div></figure>')
 
 
 def strip(plans: list[dict], at: int = 0) -> str:
     def button(k, p):
         (left, top, w, h), x, y = p["frame"], *zip(*(c for shape in p["shapes"] for c in shape))
         building = ((min(x) - .4 - left) / w, (min(y) - .4 - top) / h, (max(x) + .4 - left) / w, (max(y) + .4 - top) / h)
-        return (f'<button type="button" data-plan="{k}" aria-pressed="{str(k == at).lower()}"><img src="{_picture(p["image"], building)}" alt="">'
+        return (f'<button type="button" data-plan="{k}" aria-pressed="{str(k == at).lower()}"><img src="{_picture(p["files"][False]["image"], building)}" alt="">'
                 f'<span><b>Plan {k + 1}</b>{"<br>".join(escape(x) for x in p["compare"])}</span></button>')
     return f'<div class="strip">{"".join(button(k, p) for k, p in enumerate(plans))}</div>'
 
@@ -269,6 +281,11 @@ STRIP_JS = """element.addEventListener('click', e => {
   if (!b) return;
   element.querySelectorAll('button[data-plan]').forEach(x => x.setAttribute('aria-pressed', x === b));
   trigger('select', {index: +b.dataset.plan, value: +b.dataset.plan});
+});"""
+
+
+SHEET_JS = """element.addEventListener('change', e => {
+  if (e.target.matches('[data-furniture]')) trigger('select', {index: 0, value: {furniture: e.target.checked}});
 });"""
 
 
