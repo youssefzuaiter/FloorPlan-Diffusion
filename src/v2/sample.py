@@ -26,7 +26,7 @@ from shapely.geometry import MultiPolygon, Polygon
 from shapely.ops import unary_union
 from shapely.validation import make_valid
 
-from src.v2.data import GROUPS, MAX_CORNERS, MIN_ROOM_M2
+from src.v2.data import GROUPS, MAX_CORNERS, MAX_ROOMS, MIN_ROOM_M2
 from src.v2.dataset import COORD_SCALE, encode, load_floors
 from src.v2.model import CornerDenoiser, ModelConfig
 from src.v2.routes import HALL_ASK, HALL_ROOMS, SMALL_HOME, odd_sizes
@@ -170,11 +170,15 @@ X0_RANGE = 1.0
 
 @torch.no_grad()
 def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.0, seed: int = 0,
-             device: str = "cpu", eta: float = 1.0) -> list[list[np.ndarray]]:
+             device: str = "cpu", eta: float = 1.0, again: int = 3) -> list[list[np.ndarray]]:
     """One layout per program: a list of (n_i, 2) corner arrays in metres.
 
     eta = 1 adds fresh noise at every step (as in DDPM); eta = 0 is plain DDIM. With the complete room programs, eta = 1
     raised first-try acceptance from 67.5 % to 82.9 % on validation (two seeds, docs/v2_long80k_results.md).
+
+    Rooms with "keep" in their program stay at their "corners", and the others are drawn around them: after every step the
+    kept rooms are put back, with the noise that belongs to that step. Every step is then done `again` times, with noise
+    added back in between, so that the other rooms get used to them (RePaint, Lugmayr et al., 2022).
     """
     batch = [encode(p) for p in programs]
     b = {k: torch.stack([x[k] for x in batch]).to(device) for k in batch[0]}
@@ -183,15 +187,28 @@ def generate(model, programs: list[dict], steps: int = 100, guidance: float = 1.
                           clip_sample=True, clip_sample_range=X0_RANGE, timestep_spacing="trailing")
     sched.set_timesteps(steps)
     g = torch.Generator(device="cpu").manual_seed(seed)
-    x = torch.randn(b["corners"].shape, generator=g).to(device) * valid[..., None]
+    noise = lambda: torch.randn(b["corners"].shape, generator=g).to(device)
+    x = noise() * valid[..., None]
     B = x.shape[0]
-    for t in sched.timesteps:
+    kept = torch.tensor([[s < len(p["rooms"]) and "keep" in p["rooms"][s] for s in range(MAX_ROOMS) for _ in range(MAX_CORNERS)] for p in programs], device=device)
+    kept = (kept & valid)[..., None] if kept.any() else None
+    clean = [float(sched.alphas_cumprod[int(t)]) for t in sched.timesteps] + [1.0]  # share of the drawing (not noise) before every step
+    put_back = lambda x, a: torch.where(kept, a ** 0.5 * b["corners"] + (1 - a) ** 0.5 * noise(), x)
+    if kept is not None:
+        x = put_back(x, clean[0])
+    for k, t in enumerate(sched.timesteps):
         tt = torch.full((B,), int(t), device=device, dtype=torch.long)
-        eps = model(x, tt, b, torch.zeros(B, dtype=torch.bool, device=device))
-        if guidance != 1.0:
-            eps_u = model(x, tt, b, torch.ones(B, dtype=torch.bool, device=device))
-            eps = eps_u + guidance * (eps - eps_u)
-        x = sched.step(eps, t, x, eta=eta, generator=g if eta else None).prev_sample * valid[..., None]
+        for left in reversed(range(again if kept is not None and k + 1 < len(sched.timesteps) else 1)):
+            eps = model(x, tt, b, torch.zeros(B, dtype=torch.bool, device=device))
+            if guidance != 1.0:
+                eps_u = model(x, tt, b, torch.ones(B, dtype=torch.bool, device=device))
+                eps = eps_u + guidance * (eps - eps_u)
+            x = sched.step(eps, t, x, eta=eta, generator=g if eta else None).prev_sample * valid[..., None]
+            if kept is not None:
+                x = put_back(x, clean[k + 1])
+            if left:
+                q = clean[k] / clean[k + 1]
+                x = (q ** 0.5 * x + (1 - q) ** 0.5 * noise()) * valid[..., None]
     out = []
     xs = x.cpu().numpy() * COORD_SCALE
     for i, p in enumerate(programs):
