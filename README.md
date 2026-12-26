@@ -10,7 +10,26 @@ Version 1 drew pixels, and its room count was almost never right. Version 2 is a
 
 ![Version 2 app: 80 m² with 2 bedrooms, four plans to choose from](docs/app_v2_screenshot.jpg)
 
-### Choose the rooms, compare plans, open them in AutoCAD and Blender (latest version)
+### Fill a building outline (latest version)
+
+Upload the outside shape of a building as a CAD drawing (.dxf, one closed line with right angles), choose the rooms, and every plan fills **exactly that shape**. One uploaded L-shaped building with 2 bedrooms, 1 bathroom and 1 closet gave these four plans in 8 seconds:
+
+![Four different plans for the same L-shaped building](docs/v2_outline_plans.png)
+
+This needed training: 40,000 more steps on a free Colab GPU (71 minutes), with the outline as an extra input. The targets were written down before measuring. The outlines come from validation homes with up to 18 rooms:
+
+| | First drawing | Within 8 | Within 32 (the app's limit) | Target |
+|---|---|---|---|---|
+| **Outline and number of rooms** (388 homes) | 33.5 % | 84.0 % | **97.4 %** [95.3–98.6] | 80 % |
+| **Outline and chosen rooms** (309 homes) | 33.3 % | 78.0 % | **92.9 %** [89.5–95.3] | 80 % |
+
+- **The building is exact:** the largest difference between a finished building and its outline was 0.005 m². All 287 delivered plans with chosen rooms have exactly the rooms asked for.
+- **The model really uses the outline:** with the outline hidden from it, only 16.2 % of the homes got a plan within 8 drawings (86.6 % with it, both measured on Colab before the hall and bathroom rules changed).
+- **Not copies:** validation loss rose during this training, so the plans were compared with the training homes. The typical plan is 49 % similar to its closest training home; real validation homes are 54 %. The closest one is 92 %.
+- **What fails:** many rooms in a small building (3 bedrooms and 2 bathrooms in 47 m²), and buildings with a deep notch. Of twelve simple shapes tried by hand, a U-shaped 14 × 10 m building was the only one without a plan (later tries found one now and then). By a rough count, only 7 of the 4,019 training homes with an outline have such a notch.
+- Requests without an outline still use the earlier weights and the numbers below. These are validation homes, not a final test.
+
+### Choose the rooms, compare plans, open them in AutoCAD and Blender
 
 - **Choose the rooms:** 0–5 bedrooms, 1–3 bathrooms, closets, storage, a dining room, a utility room, a garage. A living room, a kitchen and a hall are always included. Asking for just a number of rooms still works.
 - **Up to four different plans** per request, side by side, in about 3 seconds on a laptop.
@@ -49,7 +68,7 @@ The plans in the final test below passed every check, but looking at them showed
 - An independent check found one delivered plan with a sealed-off corner. A new rule now rejects this; counting it and two similar plans as failures gives 98.4 %.
 - The stricter checks need more redraws, but 8 plans are drawn at once, so a request takes about 2 seconds on a laptop (6 at most in 21 timed requests).
 
-![12 random plans of the latest version](docs/v2_hall_plans.png)
+![12 random plans of the hall version, before the smaller halls](docs/v2_hall_plans.png)
 
 *12 random validation requests. "Try" is the drawing that passed.*
 
@@ -119,7 +138,7 @@ Do the installation and dataset download from [How to Run](#how-to-run) first, t
 python -m src.v2.data        # builds data/processed/v2/floors.jsonl
 ```
 
-The trained weights (35 MB) are not in Git. Train them with `notebooks/colab_v2_long.ipynb`, or directly:
+The trained weights (35 MB, and 41 MB for outlines) are not in Git. Train them with `notebooks/colab_v2_long.ipynb`, or directly:
 
 ```bash
 python -m src.v2.train --run outputs/v2/long80k --steps 80000 --batch 64 --ckpt_every 5000 --eval_every 1000
@@ -129,11 +148,19 @@ python -m src.v2.train --run outputs/v2/long80k --steps 80000 --batch 64 --ckpt_
 python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt        # http://127.0.0.1:7861
 ```
 
+To fill building outlines, train further from those weights with `--outline`, and give the app the result (without it, the upload is hidden):
+
+```bash
+python -m src.v2.train --run outputs/v2/outline40k --init outputs/v2/long80k/step_080000.pt --outline --steps 40000 --batch 64 --ckpt_every 5000 --eval_every 1000
+python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt --outline_ckpt outputs/v2/outline40k/step_040000.pt
+```
+
 To score a checkpoint on the validation homes:
 
 ```bash
 PYTHONPATH=. python scripts/v2_retry_eval.py --ckpt outputs/v2/long80k/step_080000.pt --out outputs/v2/my_eval --seed 1 --tries 32
 PYTHONPATH=. python scripts/v2_retry_report.py outputs/v2/my_eval 32
+PYTHONPATH=. python scripts/v2_outline_eval.py --ckpt outputs/v2/outline40k/step_040000.pt --out outputs/v2/my_outlines.jsonl --seed 1 --tries 32 --choose
 ```
 
 Every measurement, target and correction is in [docs/v2_long80k_results.md](docs/v2_long80k_results.md); the plan behind version 2 is in [docs/v1_review_and_v2_plan.md](docs/v1_review_and_v2_plan.md).
@@ -254,7 +281,7 @@ src/utils/              room/door reader (topology), validator, 3D mesh generato
 src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model, CAD and Blender files
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  194 pytest tests
+tests/                  195 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 

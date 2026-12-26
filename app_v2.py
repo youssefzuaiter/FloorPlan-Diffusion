@@ -5,10 +5,11 @@ drawing out; opens a plan in AutoCAD (or another CAD program) and Blender when t
     python app_v2.py --share         # also a temporary public link
 
 The model (src/v2) draws room shapes, src/v2/build.py turns them into a building, and every plan is checked. If a plan
-fails a check, another one is drawn, up to 32 times. Ask for a number of rooms, or choose which rooms. With a model trained on
+fails a check, another one is drawn, up to 32 times. Ask for a number of rooms, or choose which rooms. With weights trained on
 outlines (src.v2.train --outline), the plans can fill a building outline from a .dxf file. Version 1 (pixels) is still in app.py.
 
-Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt).
+Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt). Outlines need their own weights
+(--outline_ckpt); without them the upload is hidden.
 """
 
 import argparse
@@ -39,6 +40,7 @@ from src.v2.sample import ChosenRoomsSampler, RoomProgramSampler, load_model
 warnings.filterwarnings("ignore", message=".*oriented_envelope")  # harmless: rooms that collapse to a line are rejected
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CKPT = ROOT / "outputs" / "v2" / "long80k_e9de381" / "step_080000.pt"
+OUTLINE_CKPT = ROOT / "outputs" / "v2" / "outline40k_d3236f2" / "step_040000.pt"
 FLOORS = ROOT / "data" / "processed" / "v2" / "floors.jsonl"
 OUTPUT_DIR = ROOT / "outputs" / "app_v2"
 AHEAD = 8        # plans drawn at the same time
@@ -48,9 +50,10 @@ MAX_ROOMS = 18   # larger homes often fail every try (docs/v2_long80k_results.md
 
 
 class Planner:
-    def __init__(self, ckpt: Path, device: str | None = None):
+    def __init__(self, ckpt: Path, device: str | None = None, outline_ckpt: Path = OUTLINE_CKPT):
         self.device = device or ("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
         self.model = load_model(ckpt, self.device)
+        self.filler = load_model(outline_ckpt, self.device) if outline_ckpt.exists() else None  # fills building outlines
         floors = load_floors(FLOORS, "train")
         self.lists = RoomProgramSampler(floors)
         self.chosen = ChosenRoomsSampler(self.lists)
@@ -65,7 +68,7 @@ class Planner:
         """`rooms` is a number, or the rooms to include, such as {"bedroom": 2, "bath": 1}. `outer` is a building to fill."""
         lists = self.chosen if isinstance(rooms, dict) else self.lists
         lists.rng = np.random.default_rng(seed)  # same seed, same plans
-        return several(self.model, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer)
+        return several(self.model if outer is None else self.filler, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer)
 
     def usual_area(self, rooms) -> tuple[int, int] | None:
         return self.chosen.usual_area(rooms) if isinstance(rooms, dict) else self.usual.get(rooms)
@@ -159,7 +162,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
     cad, blender = cad_program() if local else None, blender_program()
     low, high = planner.area_range
     limit = ChosenRoomsSampler.CHOICES
-    fills = planner.model.cfg.outline  # only a model trained on outlines can fill one
+    fills = planner.filler is not None
     with gr.Blocks(title="Floor plan generator") as demo:
         gr.Markdown("# Floor plan generator\nSay what you need and compare up to four plans. Every plan is checked, and redrawn if it fails a check.")
         made, at, building = gr.State([]), gr.State(0), gr.State(None)
@@ -253,6 +256,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--ckpt", type=Path, default=DEFAULT_CKPT)
+    p.add_argument("--outline_ckpt", type=Path, default=OUTLINE_CKPT, help="weights that fill a building outline")
     p.add_argument("--device", choices=("mps", "cuda", "cpu"))
     p.add_argument("--port", type=int, default=7861)
     p.add_argument("--share", action="store_true", help="also create a temporary public Gradio link")
@@ -263,7 +267,7 @@ def main(argv=None) -> int:
     if not FLOORS.exists():
         print(f"no training floors at {FLOORS}; build them with: python -m src.v2.data")
         return 1
-    planner = Planner(args.ckpt, args.device)
+    planner = Planner(args.ckpt, args.device, args.outline_ckpt)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"ready on {planner.device}")
     build_demo(planner, local=not args.share).launch(server_name="127.0.0.1", server_port=args.port, share=args.share, allowed_paths=[str(OUTPUT_DIR)],
