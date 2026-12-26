@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import numpy as np
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 from src.v2.build import WALL_OUT, build_plan
+from src.v2.data import MAX_CORNERS
 from src.v2.draw import room_names
 from src.v2.outline import ring
 from src.v2.sample import ACCEPT_OVERLAP_SHARE, ACCEPT_REPAIR_SHARE, WALL_BRIDGE_M, RoomProgramSampler, evaluate_layout, generate
 
 MAX_TRIES = 32
 ROOMS_SHARE = 0.957        # of the space inside the outside walls: rooms, without the inside walls (median of the training homes)
+KEEP_AREA_TOL = 0.05       # with kept rooms nothing is scaled, so the area may be this much off
 ACCEPT_OUTLINE_SHARE = 0.10  # the drawn rooms may leave out, or stick out by, this share of a given outline
 
 
@@ -32,19 +35,35 @@ def finish(program: dict, drawn: list, area: float, outer: Polygon | None = None
     """One drawing -> a finished plan, or None when it breaks a rule. With `outer`, the building gets exactly that outline."""
     layout = evaluate_layout(drawn, area, len(program["rooms"]))
     groups = [r["group"] for r in program["rooms"]]
-    if outer is not None:  # nothing is scaled: the rooms have to fit the outline as they were drawn
+    keep = {i: Polygon(r["keep"]) for i, r in enumerate(program["rooms"]) if "keep" in r}
+    if outer is not None or keep:  # nothing is scaled: the rooms have to fit the outline, or the kept rooms, as they were drawn
         layout["polygons_m"] = [[[x / layout["scale"], y / layout["scale"]] for x, y in p] for p in layout["polygons_m"]]
+    if outer is not None:
         if not (layout["rooms_exact"] and layout["overlap_m2"] <= ACCEPT_OVERLAP_SHARE * area and layout["repair_change_m2"] <= ACCEPT_REPAIR_SHARE * area
                 and off_outline(layout["polygons_m"], outer) <= ACCEPT_OUTLINE_SHARE):
             return None
     elif not layout["accepted"]:
         return None
-    plan = build_plan(layout["polygons_m"], groups, area, outer=outer)
-    if not plan["complete"]:
+    plan = build_plan(layout["polygons_m"], groups, area, outer=outer, keep=keep)
+    if not plan["complete"] or any(plan["cells"][i].symmetric_difference(c).area > 0.01 * c.area for i, c in keep.items()) \
+            or (keep and abs(plan["area_m2"] - area) > KEEP_AREA_TOL * area):
         return None
     types = [program["rooms"][j].get("type", "") for j in plan["take"]]  # rooms may have swapped names
     plan["names"] = room_names(plan["groups"], plan, types)
-    return {"plan": plan, "groups": plan["groups"], "asked": groups, "polygons_m": layout["polygons_m"]}
+    return {"plan": plan, "groups": plan["groups"], "asked": groups, "types": types, "polygons_m": layout["polygons_m"], "drawn": drawn}
+
+
+def around(done: dict, keep: list[int]) -> dict:
+    """The program for new plans in which some rooms of a finished plan stay as they are: name, place and walls."""
+    rooms = []
+    for i, (room, cell, group, kind, was) in enumerate(zip(done["plan"]["rooms"], done["plan"]["cells"], done["groups"], done["types"], done["drawn"])):
+        r = {"group": group, "type": kind, "area_m2": room.area, "corners": np.asarray(was).tolist()}
+        if i in keep:
+            c = ring(Polygon(room.exterior).simplify(0.001))  # starts at the corner the model started with: it is used to one order
+            c = np.roll(c, -int(np.argmin(np.hypot(*(c - np.asarray(was)[0]).T))), axis=0)
+            r |= {"corners": c.tolist() if len(c) <= MAX_CORNERS else r["corners"], "keep": list(cell.exterior.coords)}
+        rooms.append(r)
+    return {"area_m2": sum(r["area_m2"] for r in rooms), "rooms": rooms}
 
 
 def fulfil(model, requests: list[tuple[float, int]], sampler: RoomProgramSampler, max_tries: int = MAX_TRIES,
