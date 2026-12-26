@@ -1,11 +1,13 @@
 """Runs inside Blender (see save_blend in src/v2/export.py): blender --background --python blender_scene.py -- plan.json plan.blend
 
-Makes a scene in metres with separate, named objects: walls, floors, doors, windows and room names, each in its own collection."""
+Makes a scene in metres with separate, named objects: walls, floors, doors, windows, furniture and room names, each in its own
+collection."""
 
 import json
 import math
 import sys
 
+import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
@@ -63,7 +65,7 @@ def solid(name, shapes, low, high, look, where):
     where.objects.link(bpy.data.objects.new(name, mesh))
 
 
-walls, floors, doors, windows, labels = (collection(n) for n in ("Walls", "Floors", "Doors", "Windows", "Room names"))
+walls, floors, doors, windows, pieces, labels = (collection(n) for n in ("Walls", "Floors", "Doors", "Windows", "Furniture", "Room names"))
 wall, glass, wood, red = material("Wall", "#dedad0"), material("Glass", "#9fd0ee", 0.1, 0.35), material("Door", "#a9774a"), material("Front door", "#b8433a")
 solid("Walls", PLAN["walls"], 0, CEILING, wall, walls)
 solid("Base", PLAN["outer"], -0.12, 0, material("Base", "#8d8a84"), floors)
@@ -84,11 +86,35 @@ ink = material("Text", "#26282c")
 for r in PLAN["rooms"]:
     solid(r["name"], r["shape"], 0, 0.02, material("Floor " + r["name"], r["color"]), floors)
     text = bpy.data.curves.new(r["name"] + " label", "FONT")
-    text.body, text.size, text.align_x, text.align_y = f"{r['name']}\n{r['area']} m²", 0.26 if r["area"] > 5 else 0.17, "CENTER", "CENTER"
+    text.body, text.size, text.align_x, text.align_y = f"{r['name']}\n{r['area']} m²", r["high"] * 1.3, "CENTER", "CENTER"
     text.materials.append(ink)
     label = bpy.data.objects.new(text.name, text)
     label.location = (r["middle"][0] - W / 2, r["middle"][1] - D / 2, 0.03)
     labels.objects.link(label)
+
+looks = {}
+for f in PLAN["furniture"]:  # one object per piece, its origin on the floor at the middle of its back
+    mesh, build, used = bpy.data.meshes.new(f["name"]), bmesh.new(), []
+    for shape, x0, y0, z0, x1, y1, z1, color, alpha in f["parts"]:
+        if color not in looks:
+            looks[color] = material(f"Furniture {len(looks) + 1}", color, 0.6, alpha)
+        if color not in used:
+            used.append(color)
+            mesh.materials.append(looks[color])
+        middle = Vector(((x0 + x1) / 2 - f["back"][0], (y0 + y1) / 2 - f["back"][1], (z0 + z1) / 2))
+        place = Matrix.Translation(middle) @ Matrix.Diagonal((x1 - x0, y1 - y0, z1 - z0, 1))
+        old = set(build.faces)
+        if shape == "oval":
+            bmesh.ops.create_cone(build, cap_ends=True, segments=24, radius1=0.5, radius2=0.5, depth=1, matrix=place)
+        else:
+            bmesh.ops.create_cube(build, size=1, matrix=place)
+        for face in set(build.faces) - old:
+            face.material_index = used.index(color)
+    build.to_mesh(mesh)
+    build.free()
+    piece = bpy.data.objects.new(f["name"], mesh)
+    piece.location = (f["back"][0] - W / 2, f["back"][1] - D / 2, 0.02)
+    pieces.objects.link(piece)
 
 camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
 camera.location = Vector((0.12, -0.62, 1.7)) * max(W, D) * 1.36

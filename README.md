@@ -6,16 +6,53 @@ There are two versions: **[version 2](#version-2-finished-floor-plans-that-pass-
 
 ## Version 2: finished floor plans that pass every check
 
-Version 1 drew pixels, and its room count was almost never right. Version 2 is a new model that draws **the rooms themselves** as shapes with corners. A builder then adds walls, doors, windows and an entrance, and every plan is checked before it is shown. You choose the area and the rooms, press one button and compare up to four plans. Each plan can be downloaded as a picture, a 3D model, a CAD drawing or a Blender file.
+Version 1 drew pixels, and its room count was almost never right. Version 2 is a new model that draws **the rooms themselves** as shapes with corners. A builder then adds walls, doors, windows and an entrance, and every plan is checked before it is shown. You choose the area and the rooms, or describe the home in a sentence, press one button and compare up to four plans. Each plan can be saved for later and downloaded as a picture, a sheet to print, a 3D model, a CAD drawing or a Blender file.
 
-![Version 2 app: 80 m² with 2 bedrooms, four plans to choose from](docs/app_v2_screenshot.jpg)
+![Version 2 app: 80 m² with 2 bedrooms, four furnished plans to choose from](docs/app_v2_screenshot.jpg)
 
-### Choose the rooms, compare plans, open them in AutoCAD and Blender (latest version)
+### Furniture that has to fit
+
+Every plan is furnished with pieces in real sizes: beds, wardrobes, sofas, tables, kitchen units, toilets, showers and more. Rules place them, not the model: doors must still open, tall pieces stay away from windows, and there must be room to walk to everything. The list beside the plan says what fits in each room, and in red what does not ("No space for a shower"). One switch shows the plan with or without furniture, and the picture, the 3D model, the CAD drawing and the Blender file follow it.
+
+Furniture never changes which plans are shown, so all the numbers below stay as they were measured. In 60 plans for validation homes, all 104 bedrooms fit a bed, but 13 of 91 bathrooms and toilets had no space for the shower they should have, and 6 had none for a toilet. The model learned room sizes from drawings, not from what has to go into the rooms.
+
+### Describe it, save it, print it
+
+- **Describe the home in words.** "Three bedrooms, two bathrooms, storage, about 95 m²" fills in the form, and you correct it before anything is drawn. A small language model on your own computer reads the text ([Ollama](https://ollama.com) with `qwen2.5:3b` or `llama3.2:3b`); nothing is sent anywhere, and without it the text box is hidden. The model only copies facts, ordinary code counts the bedrooms and checks the size. On 20 sentences in five languages, with the target written down before (16), **16 were completely right** and 155 of 160 fields. That is a small test, written by the author of the instructions. It fails on things like the Turkish "3+1".
+- **Save a plan** and find it again under "Saved plans", with all its files. The app only keeps the files of the last 20 requests otherwise.
+- **A sheet to print**, true to scale: 1:100 on A4 when the home fits, otherwise A3, otherwise 1:200. With outside measurements, the size of every room, and a 50 mm line to check that the printer did not shrink it.
+
+![The sheet to print: a plan at 1:100 with measurements and a room list](docs/v2_print_sheet.png)
+
+### Fill a building outline (latest version)
+
+Draw the outside of a building in the app: click its corners on a grid, drag a wall to move it, or click a length and type it. Walls always stay at right angles.
+
+![Drawing an L-shaped building on the grid](docs/v2_draw_building.jpg)
+
+Or upload it as a CAD drawing (.dxf, one closed line with right angles). Choose the rooms, and every plan fills **exactly that shape**. One uploaded L-shaped building with 2 bedrooms, 1 bathroom and 1 closet gave these four plans in 8 seconds:
+
+![Four different plans for the same L-shaped building](docs/v2_outline_plans.png)
+
+This needed training: 40,000 more steps on a free Colab GPU (71 minutes), with the outline as an extra input. The targets were written down before measuring. The outlines come from validation homes with up to 18 rooms:
+
+| | First drawing | Within 8 | Within 32 (the app's limit) | Target |
+|---|---|---|---|---|
+| **Outline and number of rooms** (388 homes) | 33.5 % | 84.0 % | **97.4 %** [95.3–98.6] | 80 % |
+| **Outline and chosen rooms** (309 homes) | 33.3 % | 78.0 % | **92.9 %** [89.5–95.3] | 80 % |
+
+- **The building is exact:** the largest difference between a finished building and its outline was 0.005 m². All 287 delivered plans with chosen rooms have exactly the rooms asked for.
+- **The model really uses the outline:** with the outline hidden from it, only 16.2 % of the homes got a plan within 8 drawings (86.6 % with it, both measured on Colab before the hall and bathroom rules changed).
+- **Not copies:** validation loss rose during this training, so the plans were compared with the training homes. The typical plan is 49 % similar to its closest training home; real validation homes are 54 %. The closest one is 92 %.
+- **What fails:** many rooms in a small building (3 bedrooms and 2 bathrooms in 47 m²), and buildings with a deep notch. Of twelve simple shapes tried by hand, a U-shaped 14 × 10 m building was the only one without a plan (later tries found one now and then). By a rough count, only 7 of the 4,019 training homes with an outline have such a notch.
+- Requests without an outline still use the earlier weights and the numbers below. These are validation homes, not a final test.
+
+### Choose the rooms, compare plans, open them in AutoCAD and Blender
 
 - **Choose the rooms:** 0–5 bedrooms, 1–3 bathrooms, closets, storage, a dining room, a utility room, a garage. A living room, a kitchen and a hall are always included. Asking for just a number of rooms still works.
-- **Up to four different plans** per request, side by side, in about 3 seconds on a laptop.
-- **CAD drawing (.dxf)** in real millimetres, with separate layers for walls, doors, windows, rooms, names and dimensions, and doors and windows as blocks. AutoCAD 2026 opens it without errors.
-- **Blender file (.blend)** in real size, with named walls, floors, doors and windows.
+- **Up to four different plans** per request, side by side, furnished, in about 5 seconds on a laptop.
+- **CAD drawing (.dxf)** in real millimetres, with separate layers for walls, doors, windows, furniture, rooms, names and dimensions, and doors, windows and furniture as blocks. AutoCAD 2026 opens it without errors.
+- **Blender file (.blend)** in real size, with named walls, floors, doors, windows and furniture.
 - When AutoCAD (or another CAD program) and Blender are installed, buttons in the app open the plan there directly.
 
 The model needed no new training for this. Targets were written down before measuring, on new seeds:
@@ -49,7 +86,7 @@ The plans in the final test below passed every check, but looking at them showed
 - An independent check found one delivered plan with a sealed-off corner. A new rule now rejects this; counting it and two similar plans as failures gives 98.4 %.
 - The stricter checks need more redraws, but 8 plans are drawn at once, so a request takes about 2 seconds on a laptop (6 at most in 21 timed requests).
 
-![12 random plans of the latest version](docs/v2_hall_plans.png)
+![12 random plans of the hall version, before the smaller halls](docs/v2_hall_plans.png)
 
 *12 random validation requests. "Try" is the drawing that passed.*
 
@@ -119,7 +156,7 @@ Do the installation and dataset download from [How to Run](#how-to-run) first, t
 python -m src.v2.data        # builds data/processed/v2/floors.jsonl
 ```
 
-The trained weights (35 MB) are not in Git. Train them with `notebooks/colab_v2_long.ipynb`, or directly:
+The trained weights (35 MB, and 41 MB for outlines) are not in Git. Train them with `notebooks/colab_v2_long.ipynb`, or directly:
 
 ```bash
 python -m src.v2.train --run outputs/v2/long80k --steps 80000 --batch 64 --ckpt_every 5000 --eval_every 1000
@@ -129,11 +166,19 @@ python -m src.v2.train --run outputs/v2/long80k --steps 80000 --batch 64 --ckpt_
 python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt        # http://127.0.0.1:7861
 ```
 
+To fill building outlines, train further from those weights with `--outline`, and give the app the result (without it, the upload is hidden):
+
+```bash
+python -m src.v2.train --run outputs/v2/outline40k --init outputs/v2/long80k/step_080000.pt --outline --steps 40000 --batch 64 --ckpt_every 5000 --eval_every 1000
+python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt --outline_ckpt outputs/v2/outline40k/step_040000.pt
+```
+
 To score a checkpoint on the validation homes:
 
 ```bash
 PYTHONPATH=. python scripts/v2_retry_eval.py --ckpt outputs/v2/long80k/step_080000.pt --out outputs/v2/my_eval --seed 1 --tries 32
 PYTHONPATH=. python scripts/v2_retry_report.py outputs/v2/my_eval 32
+PYTHONPATH=. python scripts/v2_outline_eval.py --ckpt outputs/v2/outline40k/step_040000.pt --out outputs/v2/my_outlines.jsonl --seed 1 --tries 32 --choose
 ```
 
 Every measurement, target and correction is in [docs/v2_long80k_results.md](docs/v2_long80k_results.md); the plan behind version 2 is in [docs/v1_review_and_v2_plan.md](docs/v1_review_and_v2_plan.md).
@@ -212,7 +257,7 @@ Requires Python 3.12. Versions are pinned in `requirements.txt`.
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python -m src.data.download_cubicasa      # downloads CubiCasa5K from Zenodo, checks MD5
-python -m pytest tests/                   # 136 tests (101 for version 1, 35 for version 2)
+python -m pytest tests/                   # 230 tests
 ```
 
 Training (Colab T4 recommended; `--resume` continues from the newest checkpoint):
@@ -251,10 +296,10 @@ project_plan.md         decisions and measured results of each phase
 src/data/               download, SVG parser, dataset, constraint normalization
 src/models/             U-Net, constraint embeddings, training, sampling, ONNX export/inference
 src/utils/              room/door reader (topology), validator, 3D mesh generator
-src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model, CAD and Blender files
+src/v2/                 version 2: data, model, training, sampling, builder, checks, furniture, drawing, 3D model, CAD and Blender files, page design
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  194 pytest tests
+tests/                  230 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 
