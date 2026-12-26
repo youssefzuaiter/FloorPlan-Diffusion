@@ -1,0 +1,9 @@
+torch==2.13.0
+diffusers==0.41.0
+numpy==2.5.3
+shapely==2.1.2
+trimesh==5.1.1
+ezdxf==1.4.5
+opencv-python-headless==5.0.0.93
+beautifulsoup4==4.15.0
+lxml==6.1.3

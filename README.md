@@ -6,7 +6,7 @@ There are two versions: **[version 2](#version-2-finished-floor-plans-that-pass-
 
 ## Version 2: finished floor plans that pass every check
 
-Version 1 drew pixels, and its room count was almost never right. Version 2 is a new model that draws **the rooms themselves** as shapes with corners. A builder then adds walls, doors, windows and an entrance, and every plan is checked before it is shown. You choose the area and the rooms, press one button and compare up to four plans. Each plan can be downloaded as a picture, a 3D model, a CAD drawing or a Blender file.
+Version 1 drew pixels, and its room count was almost never right. Version 2 is a new model that draws **the rooms themselves** as shapes with corners. A builder then adds walls, doors, windows and an entrance, and every plan is checked before it is shown. You choose the area and the rooms, or describe the home in a sentence, press one button and compare up to four plans. Each plan can be saved for later and downloaded as a picture, a sheet to print, a 3D model, a CAD drawing or a Blender file.
 
 ![Version 2 app: 80 m² with 2 bedrooms, four furnished plans to choose from](docs/app_v2_screenshot.jpg)
 
@@ -15,6 +15,14 @@ Version 1 drew pixels, and its room count was almost never right. Version 2 is a
 Every plan is furnished with pieces in real sizes: beds, wardrobes, sofas, tables, kitchen units, toilets, showers and more. Rules place them, not the model: doors must still open, tall pieces stay away from windows, and there must be room to walk to everything. The list beside the plan says what fits in each room, and in red what does not ("No space for a shower"). One switch shows the plan with or without furniture, and the picture, the 3D model, the CAD drawing and the Blender file follow it.
 
 Furniture never changes which plans are shown, so all the numbers below stay as they were measured. In 60 plans for validation homes, all 104 bedrooms fit a bed, but 13 of 91 bathrooms and toilets had no space for the shower they should have, and 6 had none for a toilet. The model learned room sizes from drawings, not from what has to go into the rooms.
+
+### Describe it, save it, print it
+
+- **Describe the home in words.** "Three bedrooms, two bathrooms, storage, about 95 m²" fills in the form, and you correct it before anything is drawn. A small language model on your own computer reads the text ([Ollama](https://ollama.com) with `qwen2.5:3b` or `llama3.2:3b`); nothing is sent anywhere, and without it the text box is hidden. The model only copies facts, ordinary code counts the bedrooms and checks the size. On 20 sentences in six languages, with the target written down before (16), **16 were completely right** and 155 of 160 fields. That is a small test, written by the same people as the instructions. It fails on things like the Turkish "3+1".
+- **Save a plan** and find it again under "Saved plans", with all its files. The app only keeps the files of the last 20 requests otherwise.
+- **A sheet to print**, true to scale: 1:100 on A4 when the home fits, otherwise A3, otherwise 1:200. With outside measurements, the size of every room, and a 50 mm line to check that the printer did not shrink it.
+
+![The sheet to print: a plan at 1:100 with measurements and a room list](docs/v2_print_sheet.png)
 
 ### Fill a building outline (latest version)
 

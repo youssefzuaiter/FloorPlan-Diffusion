@@ -6,7 +6,8 @@ drawing out; opens a plan in AutoCAD (or another CAD program) and Blender when t
 
 The model (src/v2) draws room shapes, src/v2/build.py turns them into a building, and every plan is checked. If a plan
 fails a check, another one is drawn, up to 32 times. Ask for a number of rooms, or choose which rooms. With weights trained on
-outlines (src.v2.train --outline), the plans can fill a building outline from a .dxf file. Version 1 (pixels) is still in app.py.
+outlines (src.v2.train --outline), the plans can fill a building outline, drawn on the page or from a .dxf file. With Ollama on this
+computer, the form can be filled in from a description. Version 1 (pixels) is still in app.py.
 
 Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt). Outlines need their own weights
 (--outline_ckpt); without them the upload is hidden.
