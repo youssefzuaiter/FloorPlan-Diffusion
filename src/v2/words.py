@@ -91,6 +91,10 @@ def understood(answer: dict, text: str, usual_area, area_range: tuple[float, flo
     whole = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None
     adults, children, offices, guests = (max(whole(answer.get(f)) or 0, 0) for f in ("adults", "children", "offices", "guest_rooms"))
     beds = whole(answer.get("bedrooms"))
+    size = answer.get("size")
+    size = float(size) if isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0 else None
+    if not (adults + children + offices + guests or size or any(whole(answer.get(f)) is not None for f in FIELDS)):
+        raise WordsError("I found no rooms, people or size in that. Try for example: two bedrooms, one bathroom, 75 m².")
     if beds is None and adults + children:  # two adults share a room, every child has one
         beds = (adults + 1) // 2 + children
     if offices + guests:
@@ -106,8 +110,6 @@ def understood(answer: dict, text: str, usual_area, area_range: tuple[float, flo
     if sum(wish.values()) < 2:  # the smallest home that can be chosen
         wish["bedroom"] = 1
         notes.append("One bedroom is the smallest home this can draw room by room.") if whole(answer.get("bedrooms")) == 0 else None
-    size = answer.get("size")
-    size = float(size) if isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0 else None
     why = "No size given"
     if size is not None and not _has_number(text, size):
         size, why = None, "I am not sure about the size"  # numbers that are not in the text are often made up

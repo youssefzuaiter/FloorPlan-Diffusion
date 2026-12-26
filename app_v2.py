@@ -218,8 +218,9 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
         with gr.Row(elem_id="words", visible=language_model is not None):
             told = gr.Textbox(show_label=False, container=False, max_length=600, scale=1, elem_id="told",
                               placeholder="Describe the home: a flat of about 90 m² for a couple with two children, two bathrooms and a storage room")
-            fill = gr.Button("Fill in the form", scale=0)
+            fill = gr.Button("Draw this home", scale=0)
         heard = gr.Markdown(elem_id="heard", visible=False)
+        clear = gr.State(False)  # was the description understood?
         made, at, building, furnished = gr.State([]), gr.State(0), gr.State(None), gr.State(True)
         before = gr.State(None)  # the new plans, while the saved ones are shown: (plans, which one)
         with gr.Row():
@@ -278,13 +279,17 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
         def fill_in(text, how_big):
             """The form from a description. A building that is being drawn keeps its size."""
             if not (text or "").strip():
-                return gr.skip(), gr.skip(), gr.skip(), gr.update(value="Type a description first, for example: two bedrooms, 75 m².", visible=True)
+                return gr.skip(), gr.skip(), gr.skip(), gr.update(value="Type a description first, for example: two bedrooms, 75 m².", visible=True), False
             try:
                 found = words.understood(words.ask(text.strip()[:600], language_model), text, planner.usual_area, planner.area_range)
             except words.WordsError as e:
-                return gr.skip(), gr.skip(), gr.skip(), gr.update(value=str(e), visible=True)
+                return gr.skip(), gr.skip(), gr.skip(), gr.update(value=str(e), visible=True), False
             return (found["area"] if how_big == BY_AREA else gr.skip(), BY_ROOM, found["wish"],
-                    gr.update(value=f"I understood: {words.in_words(found)} Correct the form if needed, then draw.", visible=True))
+                    gr.update(value=f"I understood: {words.in_words(found)} To change something, correct the form and click Draw plans.", visible=True), True)
+
+        def go_on(understood):
+            if not understood:  # the reason is on the page already; this only ends the chain before anything is drawn
+                raise gr.Error("not understood", visible=False, print_exception=False)
 
         def start_again(how, area_m2, corners):
             return gr.update(visible=how == BY_AREA), gr.update(visible=how == BY_BUILDING), [], gr.update(visible=False), *nothing(how, area_m2, corners)
@@ -382,8 +387,6 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
                 return gr.update(), f"That did not work: {e}"
             return gr.update(value=file, visible=True), f"Opened plan {k + 1} in Blender." if local else "The Blender file is ready to download."
 
-        for event in (fill.click, told.submit):
-            event(fill_in, [told, size], [area, mode, wish, heard], show_progress_on=fill)
         area.change(lambda a, plans: gr.skip() if plans else page.empty_sheet(a), [area, made], sheet, show_progress="hidden", trigger_mode="always_last")
         size.change(start_again, [size, area, building], [area, drawing, made, choice, *shown], show_progress="hidden")
         upload.upload(take, [upload, area], [building, read, made, choice, *shown], show_progress="hidden")
@@ -391,11 +394,19 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
         sheet.edit(drawn, None, [building, read, upload, sheet], show_progress="hidden", trigger_mode="always_last")
         change.click(start_again, [size, area, building], [area, drawing, made, choice, *shown], show_progress="hidden")
         mode.change(lambda how: (gr.update(visible=how == BY_ROOM), gr.update(visible=how == BY_NUMBER)), mode, [pick, count], show_progress="hidden")
-        button.click(None, js="() => { if (innerWidth <= 900) document.getElementById('sheet').scrollIntoView({block: 'start'}); }")
-        button.click(run, [size, area, building, mode, wish, rooms, seed, furnished], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at, furnished], model3d, show_progress="hidden")
+        to_sheet = "() => { if (innerWidth <= 900) document.getElementById('sheet').scrollIntoView({block: 'start'}); }"
+        button.click(None, js=to_sheet)
+        reading = lambda text: gr.update(value="Reading your description …", visible=True) if (text or "").strip() else gr.skip()
+        told_well = [event(reading, told, heard, show_progress="hidden").then(fill_in, [told, size], [area, mode, wish, heard, clear], show_progress_on=fill).then(
+            go_on, clear, None, show_progress="hidden") for event in (told.submit, fill.click)]
+        for draw in (button.click, *(e.success for e in told_well)):
+            draw(run, [size, area, building, mode, wish, rooms, seed, furnished], [made, choice, *shown], show_progress_on=sheet).then(
+                model_of, [made, at, furnished], model3d, show_progress="hidden")
         choice.select(pick_plan, [made, furnished], shown, show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
         sheet.select(turn_furniture, [made, at], [furnished, *shown], show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
-        look = [sheet.edit, upload.upload, upload.clear, change.click, size.change, button.click, sheet.retry]  # all of these show something new
+        look = [sheet.edit, upload.upload, upload.clear, change.click, size.change, button.click, sheet.retry, *(e.success for e in told_well)]  # all of these show something new
+        for e in told_well:
+            e.success(None, js=to_sheet)
         for event in look:
             event(lambda: (None, saved_button()), None, [before, to_saved], show_progress="hidden")
         demo.load(saved_button, None, to_saved, show_progress="hidden")

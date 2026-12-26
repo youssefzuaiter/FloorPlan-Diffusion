@@ -186,3 +186,27 @@ def test_the_program_buttons_open_the_plan_on_the_sheet(monkeypatch):
     assert opened == [("/Applications/Some CAD.app", "2.dxf"), ("/Applications/Blender.app", "1_empty.blend")]
     monkeypatch.setattr(app_v2, "open_with", lambda *a: (_ for _ in ()).throw(OSError("not found")))
     assert "could not open" in calls["open_cad"](plans, 0, True) and "did not work" in calls["open_blender"](plans, 0, True)[1]
+
+
+def test_enter_in_the_description_draws_the_plans(monkeypatch):
+    """Pressing Enter, or the button next to it, reads the description and then draws; what can't be read draws nothing."""
+    class Fake:
+        area_range, filler = (25, 190), None
+        usual_area = staticmethod(lambda wish: (40, 60))
+
+    monkeypatch.setattr(app_v2.words, "reader", lambda: "a model")
+    demo = app_v2.build_demo(Fake())
+    fns = demo.fns
+    after = lambda i: [k for k, f in fns.items() if f.trigger_after == i]
+    named = lambda k: fns[k].fn.__name__ if fns[k].fn else ""
+    starts = [k for k, f in fns.items() if any(e in ("submit", "click") for _, e in f.targets) and "fill_in" in map(named, after(k))]
+    assert len(starts) == 2  # Enter and the button
+    for k in starts:
+        read = next(i for i in after(k) if named(i) == "fill_in")
+        check = next(i for i in after(read) if named(i) == "go_on")
+        assert [fns[i].trigger_only_on_success for i in after(check) if named(i) == "run"] == [True]
+    calls = {f.fn.__name__: f.fn for f in fns.values() if f.fn}
+    assert calls["fill_in"]("  ", app_v2.BY_AREA)[-1] is False
+    calls["go_on"](True)
+    with pytest.raises(app_v2.gr.Error):
+        calls["go_on"](False)

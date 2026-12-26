@@ -27,7 +27,7 @@ def test_bedrooms_are_counted_from_the_people_offices_and_guest_rooms():
     assert beds(bedrooms=3, adults=2, children=1) == 3  # what is asked for comes first
     assert beds(bedrooms=1, offices=1) == 2 and beds(adults=2, guest_rooms=1) == 2 and beds(offices=1) == 2
     assert "An office counts as a bedroom." in read("work", bedrooms=1, offices=1)["notes"]
-    assert read("x", other=["home office", "sauna"])["notes"][-1] == "Not possible here: sauna."
+    assert read("x", bedrooms=1, other=["home office", "sauna"])["notes"][-1] == "Not possible here: sauna."
 
 
 def test_numbers_are_checked_and_the_person_is_told():
@@ -49,7 +49,7 @@ def test_the_form_never_gets_a_home_that_is_too_small_to_choose():
     assert sum(read("an empty loft", bedrooms=0, bathrooms=0)["wish"].values()) >= 2
 
 
-@pytest.mark.parametrize("answer", ({}, {"bedrooms": "three", "size": "big", "other": None}, {"bedrooms": True, "size": True, "other": [None]}, {"bedrooms": -4, "size": -3}))
+@pytest.mark.parametrize("answer", ({"adults": 1}, {"bedrooms": "three", "bathrooms": 1, "size": "big", "other": None}, {"bedrooms": True, "bathrooms": 1, "size": True, "other": [None]}, {"bedrooms": -4, "size": -3}))
 def test_strange_answers_do_no_harm(answer):
     got = words.understood(answer, "a home", usual, (30, 190))
     assert all(low <= got["wish"][k] <= high for k, (low, high) in words.CHOICES.items()) and got["area"] == 75
@@ -68,3 +68,12 @@ def test_the_model_is_asked_locally_and_a_silent_one_gives_a_clear_message(monke
     assert words.reader() is None
     with pytest.raises(words.WordsError, match="by hand"):
         words.ask("two bedrooms", "llama3.2:3b")
+
+
+def test_a_text_without_a_home_in_it_is_refused():
+    nothing = {f: None for f in words.FIELDS} | {"adults": None, "children": None, "offices": None, "guest_rooms": None, "size": None, "size_unit": "m2"}
+    for text, answer in (("what is the weather like tomorrow", {"other": ["weather"]}), ("hello", {"other": []}), ("a big one", {"size": "big", "bedrooms": True})):
+        with pytest.raises(words.WordsError, match="no rooms, people or size"):
+            words.understood(nothing | answer, text, lambda wish: (40, 60), (25, 190))
+    for text, answer in (("a flat for two", {"adults": 2}), ("one bedroom", {"bedrooms": 1}), ("60 m2", {"size": 60})):
+        assert words.understood(nothing | answer, text, lambda wish: (40, 60), (25, 190))["wish"]["bedroom"] == 1
