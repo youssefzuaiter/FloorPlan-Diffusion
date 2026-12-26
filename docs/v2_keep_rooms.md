@@ -39,6 +39,7 @@ group 3.8 %.
 2. **Which step:** the one of 10,000, 20,000, 30,000 and 40,000 with the most passing drawings on the development homes (39 by area, 19 with an outline, 8 drawings each). The check
    homes are not used for this.
 3. **By area** (homes from 200 made-up wishes, seed 420000, 1 to half of the rooms kept): **at least 80 %** get a plan within 32 tries, with the kept rooms unchanged.
+   Added on 26 December 2026, still before the training: 10 of the 200 wishes got no finished plan to start from, so this is measured on **190 homes**.
 4. **In a given building** (homes for the outlines of 100 validation homes, seed 430000): **at least 80 %**, and the building stays exactly the same.
    Added on 26 December 2026, still before the training: 7 of the 100 outlines got no finished plan to start from, so this is measured on **93 homes**.
 5. If 3 or 4 is missed, the app does not offer to keep rooms for that kind of request.
