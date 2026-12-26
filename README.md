@@ -239,7 +239,7 @@ Requires Python 3.12. Versions are pinned in `requirements.txt`.
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python -m src.data.download_cubicasa      # downloads CubiCasa5K from Zenodo, checks MD5
-python -m pytest tests/                   # 136 tests (101 for version 1, 35 for version 2)
+python -m pytest tests/                   # 198 tests
 ```
 
 Training (Colab T4 recommended; `--resume` continues from the newest checkpoint):
@@ -278,10 +278,10 @@ project_plan.md         decisions and measured results of each phase
 src/data/               download, SVG parser, dataset, constraint normalization
 src/models/             U-Net, constraint embeddings, training, sampling, ONNX export/inference
 src/utils/              room/door reader (topology), validator, 3D mesh generator
-src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model, CAD and Blender files
+src/v2/                 version 2: data, model, training, sampling, builder, checks, drawing, 3D model, CAD and Blender files, page design
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  195 pytest tests
+tests/                  198 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 

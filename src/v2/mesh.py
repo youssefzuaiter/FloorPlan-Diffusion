@@ -19,8 +19,8 @@ from src.utils.mesh_generator import CEILING_HEIGHT_M, OPENING_HEIGHT_M, pixel_r
 from src.v2.data import GROUPS
 
 SILL_M, SLAB_M, FLOOR_M, CAP_M = 0.9, 0.12, 0.02, 0.03
-FLOOR = {"other": "#c9c9c9", "living": "#f0b95a", "bedroom": "#6fa8e0", "kitchen": "#ee7f60", "dining": "#f3d873", "bath": "#58c7bb",
-         "entry": "#c9b2e6", "closet": "#a98cd4", "storage": "#ad967b", "utility": "#86a05a", "garage": "#808c9a"}
+FLOOR = {"other": "#cfcfcb", "living": "#efc671", "bedroom": "#93b4c2", "kitchen": "#ea9a70", "dining": "#ead06f", "bath": "#8bbfa9",
+         "entry": "#e9ecdc", "closet": "#b3afbf", "storage": "#b9a68c", "utility": "#a3b57b", "garage": "#97a1a8"}
 
 
 def rectangles(geom) -> list[tuple[float, float, float, float]]:
@@ -63,8 +63,8 @@ def build_scene(plan: dict, groups: list[int], height: float = CEILING_HEIGHT_M)
     walls = outer.difference(unary_union(rooms + doors + windows))
     top = height - CAP_M
     parts = {"walls": _solid([(walls, 0, top)] + [(b, OPENING_HEIGHT_M, top) for b in doors + windows]
-                             + [(b, 0, SILL_M) for b in windows], "#dcd8cf"),
-             "wall_tops": _solid([(outer.difference(unary_union(rooms)), top, height)], "#2f3136"),  # reads like the 2D plan
+                             + [(b, 0, SILL_M) for b in windows], "#e6edd9"),  # a little green: the light in the app's viewer is pink
+             "wall_tops": _solid([(outer.difference(unary_union(rooms)), top, height)], "#20302b"),  # reads like the 2D plan
              "slab": _solid([(outer, -SLAB_M, 0)], "#c9c4bb"),
              "glass": _solid([(_pane(w), SILL_M, OPENING_HEIGHT_M) for w in windows], "#9fd0ee", 0.45)}
     for k, (r, g) in enumerate(zip(rooms, groups)):
