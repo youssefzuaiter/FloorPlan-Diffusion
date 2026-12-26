@@ -416,3 +416,27 @@ every finished building had exactly the given outline.
    every other rule (`scripts/v2_outline_eval.py`). For comparison, the same model without seeing the outline, within 8 tries.
 3. The old way of asking (area and rooms, no outline) must not get worse: at least 95 % within 32 tries on the 425 validation requests, new seeds.
    If it does, the app keeps the old weights for requests without an outline.
+
+**Result of the training run (26 December 2026, Colab T4, commit `d3236f2`, 63 minutes of training, the rules from before the hall and bathroom change):**
+
+| | Result | Target | |
+|---|---|---|---|
+| 1. Step 5,000: a wrong outline costs | 0.30 m (0.45 m at step 40,000) | 0.10 m | met |
+| 2. 388 validation homes, plan fills the outline exactly, within 32 tries | **95.9 %** (1 try 40.2 %, 8 tries 86.6 %) | 80 % | met |
+| The same model without seeing the outline, within 8 tries | 16.2 % | for comparison | |
+
+- Validation loss was lowest at step 9,000 (0.117) and rose to 0.188 at step 40,000, while training loss kept falling (0.120 to 0.067). So copying was checked
+  (`scripts/v2_copy_check.py`, 5 or more rooms, overlap with the closest training home). Plans that fill an outline: median 0.485, two of 330 at 0.8 or more, none
+  at 0.9. Real validation homes: 0.539, 44 and 15 of 386. The old weights: 0.502, two and none of 372. So these plans are not copies.
+- With the outline hidden the few plans that fit are closer to training homes (46 plans, median 0.597, one at 0.92). Requests without an outline need their own check.
+
+**Registered before measuring, with the current rules (small halls, bathrooms), new seeds.** Weights: step 40,000, as planned; no other step was tried. A plan from the
+reserve counts, as in the app.
+1. The same outlines, number of rooms, seed 370000: **at least 80 %** within 32 tries.
+2. The same outlines with chosen rooms (the rooms of the home, within what the app offers), seed 380000: **at least 80 %** within 32 tries. This is what the app asks by default
+   and was never measured.
+3. In the plans of both: the building is exactly the outline (difference under 0.1 % of its area), no bathroom that opens only from another bathroom, median hall share
+   **at most 14 %**.
+4. Without an outline: number of rooms, 425 validation requests, seed 390000, **at least 95 %**; 200 made-up wishes, seed 400000, **at least 90 %**; and the plans of the
+   first are no closer to training homes than real validation homes are (median at most 0.539, at most 3.9 % at 0.9 or more). If one of these is missed, the app keeps the
+   old weights for requests without an outline.
