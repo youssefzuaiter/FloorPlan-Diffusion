@@ -6,7 +6,7 @@ import pytest
 
 from src.v2 import words
 
-EMPTY = dict.fromkeys(words.FIELDS) | {"size": None, "size_unit": "m2", "other": []}
+EMPTY = dict.fromkeys((*words.FIELDS, *words.PEOPLE)) | {"size": None, "size_unit": "m2", "other": []}
 usual = lambda wish: (60, 90)
 
 
@@ -19,6 +19,15 @@ def test_what_is_said_goes_into_the_form_and_the_rest_stays_at_its_lowest():
     assert got["wish"] == {"bedroom": 3, "bath": 2, "closet": 0, "storage": 0, "dining": 0, "utility": 0, "garage": 1}
     assert got["area"] == 130 and got["notes"] == []
     assert words.in_words(got) == "**3 bedrooms, 2 bathrooms and toilets, 1 garage, 130 m².**"
+
+
+def test_bedrooms_are_counted_from_the_people_offices_and_guest_rooms():
+    beds = lambda **said: read("somewhere to live", **said)["wish"]["bedroom"]
+    assert beds(adults=2) == 1 and beds(adults=2, children=3) == 4 and beds(adults=3) == 2 and beds(children=1) == 1
+    assert beds(bedrooms=3, adults=2, children=1) == 3  # what is asked for comes first
+    assert beds(bedrooms=1, offices=1) == 2 and beds(adults=2, guest_rooms=1) == 2 and beds(offices=1) == 2
+    assert "An office counts as a bedroom." in read("work", bedrooms=1, offices=1)["notes"]
+    assert read("x", other=["home office", "sauna"])["notes"][-1] == "Not possible here: sauna."
 
 
 def test_numbers_are_checked_and_the_person_is_told():

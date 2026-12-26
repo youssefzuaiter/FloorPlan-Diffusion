@@ -22,26 +22,30 @@ NAMES = {"bedroom": ("bedroom", "bedrooms"), "bath": ("bathroom or toilet", "bat
 
 RULES = """You read a description of a home and fill in a form. Answer with JSON only.
 
-Fields: bedrooms, bathrooms, closets, storage_rooms, dining_rooms, utility_rooms, garages: how many, or null when the text does not say or suggest anything about them.
+Fields: bedrooms, offices, guest_rooms, bathrooms, closets, storage_rooms, dining_rooms, utility_rooms, garages: how many the text asks for, or null when it does not mention them.
+adults, children: how many people will live there, or null when the text does not say who will live there. A couple is 2 adults.
 size: the number for the floor area, or null when no area is given. size_unit: "m2" or "sqft".
 other: things that were asked for but have no field, such as "balcony" or "pool". Leave it empty when there are none.
 
 - Never make up a number. Only fill in what the text says or clearly suggests.
 - Every home gets a living room, a kitchen and a hall anyway. Never put them in "other".
-- A couple shares one bedroom. Each child, guest room, home office or study is one more bedroom.
+- Only copy what is written. Do not work out how many bedrooms people need: leave bedrooms null when the text only says who will live there.
+- A home office or a study goes in offices, a guest room in guest_rooms. Do not count them as bedrooms too.
 - A toilet, WC, shower room or en-suite counts as a bathroom. A laundry room is a utility room. A walk-in wardrobe is a closet. A pantry or cellar is a storage room.
 - "No garage" means garages: 0.
 - The text can be in any language."""
 EXAMPLES = (
     ("We are a couple with one kid, looking for something around 85 square metres with two bathrooms and a balcony.",
-     {"bedrooms": 2, "bathrooms": 2, "closets": None, "storage_rooms": None, "dining_rooms": None, "utility_rooms": None, "garages": None, "size": 85, "size_unit": "m2", "other": ["balcony"]}),
-    ("4 bedroom house, 1500 sq ft, garage, laundry room, no dining room",
-     {"bedrooms": 4, "bathrooms": None, "closets": None, "storage_rooms": None, "dining_rooms": 0, "utility_rooms": 1, "garages": 1, "size": 1500, "size_unit": "sqft", "other": []}),
+     {"bedrooms": None, "offices": None, "guest_rooms": None, "adults": 2, "children": 1, "bathrooms": 2, "closets": None, "storage_rooms": None, "dining_rooms": None, "utility_rooms": None, "garages": None, "size": 85, "size_unit": "m2", "other": ["balcony"]}),
+    ("4 bedroom house with a study, 1500 sq ft, garage, laundry room, no dining room",
+     {"bedrooms": 4, "offices": 1, "guest_rooms": None, "adults": None, "children": None, "bathrooms": None, "closets": None, "storage_rooms": None, "dining_rooms": 0, "utility_rooms": 1, "garages": 1, "size": 1500, "size_unit": "sqft", "other": []}),
 )
 _COUNT = {"type": ["integer", "null"]}
-SCHEMA = {"type": "object", "properties": {f: _COUNT for f in FIELDS} | {"size": {"type": ["number", "null"]}, "size_unit": {"type": "string", "enum": ["m2", "sqft"]},
+PEOPLE = ("offices", "guest_rooms", "adults", "children")  # the bedrooms are counted from these here: small models are bad at it
+KNOWN = ("bedroom", "bath", "toilet", "closet", "wardrobe", "storage", "pantry", "dining", "utility", "laundry", "garage", "office", "study", "guest", "living", "kitchen", "hall")
+SCHEMA = {"type": "object", "properties": {f: _COUNT for f in ("bedrooms", *PEOPLE, *FIELDS)} | {"size": {"type": ["number", "null"]}, "size_unit": {"type": "string", "enum": ["m2", "sqft"]},
                                                                       "other": {"type": "array", "items": {"type": "string"}}},
-          "required": [*FIELDS, "size", "size_unit", "other"]}
+          "required": [*FIELDS, *PEOPLE, "size", "size_unit", "other"]}
 
 
 class WordsError(RuntimeError):
@@ -85,6 +89,14 @@ def understood(answer: dict, text: str, usual_area, area_range: tuple[float, flo
     """The model's answer -> {"wish": rooms, "area": m², "notes": what the person should know}. `usual_area(wish)` = (low, high)."""
     notes, wish = [], {}
     whole = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None
+    adults, children, offices, guests = (max(whole(answer.get(f)) or 0, 0) for f in ("adults", "children", "offices", "guest_rooms"))
+    beds = whole(answer.get("bedrooms"))
+    if beds is None and adults + children:  # two adults share a room, every child has one
+        beds = (adults + 1) // 2 + children
+    if offices + guests:
+        beds = (1 if beds is None else beds) + offices + guests
+        notes.append(f"{'An office' if not guests else 'A guest room' if not offices else 'An office or guest room'} counts as a bedroom.")
+    answer = answer | {"bedrooms": beds}
     for field, kind in FIELDS.items():
         low, high = CHOICES[kind]
         said = whole(answer.get(field))
@@ -106,7 +118,7 @@ def understood(answer: dict, text: str, usual_area, area_range: tuple[float, flo
         area = size * (SQUARE_FOOT if answer.get("size_unit") == "sqft" else 1)
         if not area_range[0] <= area <= area_range[1]:
             notes.append(f"{area:.0f} m² is outside the {area_range[0]:.0f} to {area_range[1]:.0f} m² possible here.")
-    other = [str(o).strip() for o in answer.get("other") or [] if str(o).strip()][:5]
+    other = [str(o).strip() for o in answer.get("other") or [] if str(o).strip() and not any(k in str(o).lower() for k in KNOWN)][:5]
     if other:
         notes.append(f"Not possible here: {', '.join(other)}.")
     return {"wish": wish, "area": float(round(min(max(area, area_range[0]), area_range[1]))), "notes": notes}
