@@ -26,7 +26,7 @@ import numpy as np
 import torch
 from shapely.geometry import Polygon
 
-from src.v2 import page
+from src.v2 import page, words
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import draw_plan, frame, room_names
@@ -37,6 +37,7 @@ from src.v2.outline import OutlineError, drawn_outline, read_outline, ring
 from src.v2.request import MAX_TRIES, ROOMS_SHARE, inside_of, several
 from src.v2.routes import HALL_ROOMS
 from src.v2.sample import ChosenRoomsSampler, RoomProgramSampler, load_model
+from src.v2.sheet import save_pdf
 
 warnings.filterwarnings("ignore", message=".*oriented_envelope")  # harmless: rooms that collapse to a line are rejected
 ROOT = Path(__file__).resolve().parent
@@ -143,10 +144,12 @@ def make(planner: Planner, area: float | None, rooms, seed, on_try=None, outer: 
         files = {}
         for furnished in (True, False):
             pieces, path = r["furniture"]["items"] if furnished else None, out / f"plan_{k}{'' if furnished else '_empty'}"
-            files[furnished] = {name: f"{path}.{kind}" for name, kind in (("image", "png"), ("glb", "glb"), ("dxf", "dxf"), ("blend", "blend"))}
+            files[furnished] = {name: f"{path}.{kind}" for name, kind in (("image", "png"), ("glb", "glb"), ("dxf", "dxf"), ("pdf", "pdf"), ("blend", "blend"))}
             draw_plan(r["plan"], r["groups"], pieces).save(files[furnished]["image"])
             save_glb(r["plan"], r["groups"], Path(files[furnished]["glb"]), pieces)
             save_dxf(r["plan"], r["groups"], Path(files[furnished]["dxf"]), pieces)
+            save_pdf(r["plan"], r["groups"], Path(files[furnished]["pdf"]), pieces,
+                     [("Inside area", f"{r['plan']['area_m2']:.1f} m²"), ("Rooms", str(len(r["groups"]))), ("Seed", f"{seed}, plan {k}")])
         plans.append(describe(r, seed) | {"files": files, "note": note, "fills": outer is not None, "make": (r["plan"], r["groups"], r["furniture"]["items"])})
     seconds = time.monotonic() - start  # the whole wait, with furniture and files
     return {"plans": plans, "title": f"{len(plans)} plan{'s' * (len(plans) != 1)} in {seconds:.0f} seconds", "text": ""}
@@ -176,8 +179,14 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
     cad, blender = cad_program() if local else None, blender_program()
     low, high = planner.area_range
     fills = planner.filler is not None
+    language_model = words.reader()
     with gr.Blocks(title="Floor plan generator", fill_width=True) as demo:
         gr.HTML(page.HEADING)
+        with gr.Row(elem_id="words", visible=language_model is not None):
+            told = gr.Textbox(show_label=False, container=False, max_length=600, scale=1, elem_id="told",
+                              placeholder="Describe the home: a flat of about 90 m² for a couple with two children, two bathrooms and a storage room")
+            fill = gr.Button("Fill in the form", scale=0)
+        heard = gr.Markdown(elem_id="heard", visible=False)
         made, at, building, furnished = gr.State([]), gr.State(0), gr.State(None), gr.State(True)
         with gr.Row():
             with gr.Column(elem_id="form"):
@@ -206,7 +215,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                     to_cad = gr.Button(f"Open in {Path(cad).stem}" if cad else "Open in AutoCAD", visible=cad is not None)
                     to_blender = gr.Button("Open in Blender" if local else "Make a Blender file", visible=blender is not None)
                     gr.HTML("", elem_classes="gap")
-                    get = [gr.DownloadButton(f"Download {what}") for what in ("picture", "CAD drawing", "3D model")]
+                    get = [gr.DownloadButton(f"Download {what}") for what in ("picture", "sheet to print", "CAD drawing", "3D model")]
                     get_blend = gr.DownloadButton("Download Blender file", visible=False)
                 said = gr.Markdown(elem_id="said")
                 facts = gr.HTML(visible=False)
@@ -217,12 +226,23 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
         def show(plans: list[dict], k: int, full: bool, new: bool = False):
             p, files = plans[k], plans[k]["files"][full]
             return (page.plan_sheet(p, k, len(plans), new, full), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
-                    files["image"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), gr.update(visible=p["fills"]), "", k)
+                    files["image"], files["pdf"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), gr.update(visible=p["fills"]), "", k)
 
         def nothing(how, area_m2, corners, title="", text=""):
             """The sheet before there is a plan, or with the reason why there is none."""
             return (page.board(corners, title, text) if how == BY_BUILDING else page.empty_sheet(area_m2, title, text), gr.update(visible=False), gr.update(visible=False),
-                    gr.update(visible=False), None, None, None, gr.update(visible=False), gr.update(visible=False), "", 0)
+                    gr.update(visible=False), None, None, None, None, gr.update(visible=False), gr.update(visible=False), "", 0)
+
+        def fill_in(text, how_big):
+            """The form from a description. A building that is being drawn keeps its size."""
+            if not (text or "").strip():
+                return gr.skip(), gr.skip(), gr.skip(), gr.update(value="Type a description first, for example: two bedrooms, 75 m².", visible=True)
+            try:
+                found = words.understood(words.ask(text.strip()[:600], language_model), text, planner.usual_area, planner.area_range)
+            except words.WordsError as e:
+                return gr.skip(), gr.skip(), gr.skip(), gr.update(value=str(e), visible=True)
+            return (found["area"] if how_big == BY_AREA else gr.skip(), BY_ROOM, found["wish"],
+                    gr.update(value=f"I understood: {words.in_words(found)} Correct the form if needed, then draw.", visible=True))
 
         def start_again(how, area_m2, corners):
             return gr.update(visible=how == BY_AREA), gr.update(visible=how == BY_BUILDING), [], gr.update(visible=False), *nothing(how, area_m2, corners)
@@ -286,6 +306,8 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                 return gr.update(), f"That did not work: {e}"
             return gr.update(value=file, visible=True), f"Opened plan {k + 1} in Blender." if local else "The Blender file is ready to download."
 
+        for event in (fill.click, told.submit):
+            event(fill_in, [told, size], [area, mode, wish, heard], show_progress_on=fill)
         area.change(lambda a, plans: gr.skip() if plans else page.empty_sheet(a), [area, made], sheet, show_progress="hidden", trigger_mode="always_last")
         size.change(start_again, [size, area, building], [area, drawing, made, choice, *shown], show_progress="hidden")
         upload.upload(take, [upload, area], [building, read, made, choice, *shown], show_progress="hidden")
