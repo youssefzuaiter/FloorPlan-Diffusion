@@ -126,10 +126,9 @@ def test_an_uploaded_outline_sets_the_area_and_its_picture_shows_the_shape():
 
     assert "or change the rooms" in app_v2.make(Fake(), 80, 4, 1, outer=outer)["text"]
     assert asked == [(60, 71.0)]  # not the 80 m² of the slider
-    text, sheet = app_v2.outline_text(outer, ["A note."]), page.empty_sheet(60, outer, "Add <it>", "Why.")
+    text, sheet = app_v2.outline_text(outer, ["A note."]), page.board([[-5, -4], [5, -4], [5, 4], [-5, 4]], "Add <it>", "Why.")
     assert "10.00 × 8.00 m" in text and "60 m²" in text and "A note." in text
-    assert "10.0 × 8.0 m" in sheet and "Your building" in sheet and "Add &lt;it&gt;" in sheet
-    assert all(f"{x:.2f},{y:.2f}" in sheet for x, y in outer.exterior.coords)
+    assert 'data-corners="[[-5, -4], [5, -4], [5, 4], [-5, 4]]"' in sheet and "Your building" in sheet and "Add &lt;it&gt;" in sheet
     assert "10.0 × 8.0 m" in page.empty_sheet(80) and "Your building" not in page.empty_sheet(80)
 
 

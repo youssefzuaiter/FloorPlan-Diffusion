@@ -18,7 +18,11 @@ Furniture never changes which plans are shown, so all the numbers below stay as 
 
 ### Fill a building outline (latest version)
 
-Upload the outside shape of a building as a CAD drawing (.dxf, one closed line with right angles), choose the rooms, and every plan fills **exactly that shape**. One uploaded L-shaped building with 2 bedrooms, 1 bathroom and 1 closet gave these four plans in 8 seconds:
+Draw the outside of a building in the app: click its corners on a grid, drag a wall to move it, or click a length and type it. Walls always stay at right angles.
+
+![Drawing an L-shaped building on the grid](docs/v2_draw_building.jpg)
+
+Or upload it as a CAD drawing (.dxf, one closed line with right angles). Choose the rooms, and every plan fills **exactly that shape**. One uploaded L-shaped building with 2 bedrooms, 1 bathroom and 1 closet gave these four plans in 8 seconds:
 
 ![Four different plans for the same L-shaped building](docs/v2_outline_plans.png)
 
@@ -245,7 +249,7 @@ Requires Python 3.12. Versions are pinned in `requirements.txt`.
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python -m src.data.download_cubicasa      # downloads CubiCasa5K from Zenodo, checks MD5
-python -m pytest tests/                   # 204 tests
+python -m pytest tests/                   # 206 tests
 ```
 
 Training (Colab T4 recommended; `--resume` continues from the newest checkpoint):
@@ -287,7 +291,7 @@ src/utils/              room/door reader (topology), validator, 3D mesh generato
 src/v2/                 version 2: data, model, training, sampling, builder, checks, furniture, drawing, 3D model, CAD and Blender files, page design
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  204 pytest tests
+tests/                  206 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 

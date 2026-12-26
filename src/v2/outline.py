@@ -101,20 +101,33 @@ def _straight(p: Polygon) -> tuple[Polygon, float]:
     return Polygon(q).buffer(0), turn
 
 
-def check_outline(p: Polygon) -> Polygon:
+def check_outline(p: Polygon, hint: str = "") -> Polygon:
     """A right-angled outer outline -> the same shape around (0, 0) on a 1 mm grid, or an OutlineError that says why not."""
     if not isinstance(p, Polygon) or not p.is_valid or p.area == 0:
         raise OutlineError("The outline crosses itself.")
     x0, y0, x1, y1 = p.bounds
     p = set_precision(translate(p, -(x0 + x1) / 2, -(y0 + y1) / 2).simplify(0.001), 0.001)
     if not AREA_RANGE[0] <= p.area <= AREA_RANGE[1]:
-        raise OutlineError(f"The building is {p.area:,.0f} m². It has to be between {AREA_RANGE[0]:.0f} and {AREA_RANGE[1]:.0f} m². "
-                           "Check the drawing's units.")
+        raise OutlineError(f"The building is {p.area:,.0f} m². It has to be between {AREA_RANGE[0]:.0f} and {AREA_RANGE[1]:.0f} m².{hint}")
     if max(x1 - x0, y1 - y0) > 2 * HALF_CANVAS:
         raise OutlineError(f"The building is {max(x1 - x0, y1 - y0):.1f} m long. The longest side can be {2 * HALF_CANVAS:.1f} m.")
     if len(p.exterior.coords) - 1 > MAX_OUTLINE:
         raise OutlineError(f"The outline has {len(p.exterior.coords) - 1} corners. It can have {MAX_OUTLINE} at most.")
     return p
+
+
+def drawn_outline(corners) -> Polygon:
+    """The outer outline from corners clicked on the page."""
+    try:
+        q = np.array(corners, dtype=float)
+    except (TypeError, ValueError):
+        q = np.zeros(0)
+    if q.ndim != 2 or q.shape[1] != 2 or not 4 <= len(q) <= MAX_OUTLINE or not np.isfinite(q).all():
+        raise OutlineError("Draw the building as one closed line with at least 4 corners.")
+    p = Polygon(q)
+    if not p.is_valid:
+        raise OutlineError("The outline crosses itself.")
+    return check_outline(_straight(p)[0])
 
 
 def read_outline(file: Path) -> tuple[Polygon, list[str]]:
@@ -149,4 +162,4 @@ def read_outline(file: Path) -> tuple[Polygon, list[str]]:
     shape, turn = _straight(shape)
     if turn:
         notes.append(f"The drawing was turned by {-turn:.1f}° so its walls run straight.")
-    return check_outline(scale(shape, 1, -1, origin=(0, 0))), notes
+    return check_outline(scale(shape, 1, -1, origin=(0, 0)), " Check the drawing's units."), notes
