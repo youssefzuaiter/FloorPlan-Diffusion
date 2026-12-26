@@ -35,7 +35,7 @@ from src.v2.export import blender_program, cad_program, open_with, save_blend, s
 from src.v2.furnish import furnish, in_words
 from src.v2.mesh import save_glb
 from src.v2.outline import OutlineError, drawn_outline, read_outline, ring
-from src.v2.request import MAX_TRIES, ROOMS_SHARE, inside_of, several
+from src.v2.request import MAX_TRIES, ROOMS_SHARE, around, inside_of, several
 from src.v2.routes import HALL_ROOMS
 from src.v2.sample import ChosenRoomsSampler, RoomProgramSampler, load_model
 from src.v2.sheet import save_pdf
@@ -47,6 +47,7 @@ OUTLINE_CKPT = ROOT / "outputs" / "v2" / "outline40k_d3236f2" / "step_040000.pt"
 FLOORS = ROOT / "data" / "processed" / "v2" / "floors.jsonl"
 OUTPUT_DIR = ROOT / "outputs" / "app_v2"
 SAVED_DIR = ROOT / "outputs" / "saved_plans"
+KEEP_CKPT = ROOT / "outputs" / "v2" / "keep40k" / "keep.pt"
 AHEAD = 8        # plans drawn at the same time
 WANT = 4         # plans to choose from
 KEEP_RUNS = 20   # newest plans kept in outputs/app_v2
@@ -54,10 +55,11 @@ MAX_ROOMS = 18   # larger homes often fail every try (docs/v2_long80k_results.md
 
 
 class Planner:
-    def __init__(self, ckpt: Path, device: str | None = None, outline_ckpt: Path = OUTLINE_CKPT):
+    def __init__(self, ckpt: Path, device: str | None = None, outline_ckpt: Path = OUTLINE_CKPT, keep_ckpt: Path = KEEP_CKPT):
         self.device = device or ("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
         self.model = load_model(ckpt, self.device)
         self.filler = load_model(outline_ckpt, self.device) if outline_ckpt.exists() else None  # fills building outlines
+        self.keeper = load_model(keep_ckpt, self.device) if keep_ckpt.exists() else None  # draws rooms around rooms that stay
         floors = load_floors(FLOORS, "train")
         self.lists = RoomProgramSampler(floors)
         self.chosen = ChosenRoomsSampler(self.lists)
@@ -74,6 +76,11 @@ class Planner:
         lists.rng = np.random.default_rng(seed)  # same seed, same plans
         return several(self.model if outer is None else self.filler, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer)
 
+    def redraw(self, done: dict, keep: list[int], seed: int, on_try=None, want: int = WANT - 1) -> list[dict]:
+        """New plans in which the rooms `keep` of a finished plan stay as they are."""
+        return several(self.keeper, None, None, None, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=done["outer"],
+                       program=around(done, keep, done["outer"]))
+
     def usual_area(self, rooms) -> tuple[int, int] | None:
         return self.chosen.usual_area(rooms) if isinstance(rooms, dict) else self.usual.get(rooms)
 
@@ -82,7 +89,8 @@ def checks(result: dict) -> list[tuple[str, str]]:
     """What was checked, and what came out."""
     plan, n = result["plan"], result["rooms"]
     doors, windows, outside = len(plan["doors"]), len(plan["windows"]), len(plan["entrances"])
-    return [("Number of rooms", f"{sum(r is not None for r in plan['rooms'])} of {n}"),
+    return [*([("The rooms you kept", f"{result['kept']}, unchanged")] if result.get("kept") else []),
+            ("Number of rooms", f"{sum(r is not None for r in plan['rooms'])} of {n}"),
             ("Building outline", "exactly your drawing") if result.get("outer") else
             ("Inside area, without walls", f"{plan['area_m2']:.1f} of {result['area']:.0f} m²"),
             ("Every room can be reached", f"{doors} inside door{'s' * (doors != 1)}, {outside} outside"),
@@ -104,7 +112,8 @@ def describe(result: dict, seed: int) -> dict:
     halls = [("Halls", f"{100 * plan['halls']:.0f} %")] if len(kinds) >= HALL_ROOMS else []
     return {"title": f"All checks passed on {tries}" if not plan["wide_hall"] else f"Large hall: {MAX_TRIES} tries gave no plan with a smaller one",
             "checks": checks(result), "rooms": sorted(((i, n, a, g) for i, (n, a, g) in enumerate(zip(names, size, result["groups"]))), key=lambda r: -r[2]),
-            "facts": [("Inside area", f"{plan['area_m2']:.1f} m²"), ("Rooms", str(len(kinds))), *halls, ("Drawn on", f"try {result['tries']}"), ("Seed", str(seed))],
+            "facts": [("Inside area", f"{plan['area_m2']:.1f} m²"), ("Rooms", str(len(kinds))), *halls, ("Drawn on", f"try {result['tries']}"),
+                      ("Rooms kept", str(result["kept"])) if result.get("kept") else ("Seed", str(seed))],
             "compare": ([f"{names[living]} {size[living]:.1f} m²"] if living is not None else [])
                        + ([f"Bedroom{'s' * (len(beds) > 1)} {', '.join(f'{b:.1f}' for b in beds)} m²"] if beds else []),
             "fits": {i: in_words(result["furniture"]["items"], result["furniture"]["missing"], i) for i in range(len(names))} if "furniture" in result else {},
@@ -135,6 +144,13 @@ def make(planner: Planner, area: float | None, rooms, seed, on_try=None, outer: 
     if not results:
         return {"plans": [], "title": f"No plan passed every check in {MAX_TRIES} tries",
                 "text": f"Press the button again, or change {'the area or ' if outer is None else ''}the rooms. {note}".strip()}
+    plans = with_files(results, seed, outer, note)
+    seconds = time.monotonic() - start  # the whole wait, with furniture and files
+    return {"plans": plans, "title": f"{len(plans)} plan{'s' * (len(plans) != 1)} in {seconds:.0f} seconds", "text": ""}
+
+
+def with_files(results: list[dict], seed: int, outer: Polygon | None, note: str = "") -> list[dict]:
+    """Finished plans -> what the page needs of them, with furniture, pictures, drawings and models."""
     out = OUTPUT_DIR / f"{datetime.now():%Y%m%d-%H%M%S-%f}-seed{seed}"
     out.mkdir(parents=True, exist_ok=True)
     for old in sorted(p for p in OUTPUT_DIR.iterdir() if p.is_dir())[:-KEEP_RUNS]:
@@ -151,17 +167,24 @@ def make(planner: Planner, area: float | None, rooms, seed, on_try=None, outer: 
             save_dxf(r["plan"], r["groups"], Path(files[furnished]["dxf"]), pieces)
             save_pdf(r["plan"], r["groups"], Path(files[furnished]["pdf"]), pieces,
                      [("Inside area", f"{r['plan']['area_m2']:.1f} m²"), ("Rooms", str(len(r["groups"]))), ("Seed", f"{seed}, plan {k}")])
-        plans.append(describe(r, seed) | {"id": f"{out.name}-plan{k}", "files": files, "note": note, "fills": outer is not None, "make": (r["plan"], r["groups"], r["furniture"]["items"])})
-    seconds = time.monotonic() - start  # the whole wait, with furniture and files
-    return {"plans": plans, "title": f"{len(plans)} plan{'s' * (len(plans) != 1)} in {seconds:.0f} seconds", "text": ""}
+        plans.append(describe(r, seed) | {"id": f"{out.name}-plan{k}", "files": files, "note": note, "fills": outer is not None, 
+                                          "make": {"plan": r["plan"], "groups": r["groups"], "items": r["furniture"]["items"], "types": r.get("types"), "drawn": r.get("drawn"), "outer": outer}})
+    return plans
+
+
+def redraw(planner: Planner, p: dict, keep: list[int], on_try=None) -> list[dict]:
+    """The plan, marked as the one before, and new ones with the same `keep` rooms. Only the old one: nothing was found."""
+    done, seed = saved.parts(p), int(np.random.default_rng().integers(1, 1_000_000))
+    results = [r | {"kept": len(keep)} for r in planner.redraw(done, keep, seed, on_try)]
+    return [{k: v for k, v in p.items() if k != "saved"} | {"before": True, "make": done}, *(with_files(results, seed, done["outer"], p["note"]) if results else [])]
 
 
 def add_blend(p: dict, furnished: bool = True) -> str:
     """The plan's Blender file. Blender needs a few seconds, so it is only made when someone asks for it."""
     path = Path(p["files"][furnished]["blend"])
     if not path.exists():
-        plan, groups, items = saved.parts(p)
-        save_blend(plan, groups, path, furniture=items if furnished else None)
+        done = saved.parts(p)
+        save_blend(done["plan"], done["groups"], path, furniture=done["items"] if furnished else None)
     return str(path)
 
 
@@ -185,7 +208,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
     """`local`: only people on this computer can open the page, so its buttons may start programs here (never with --share)."""
     cad, blender = cad_program() if local else None, blender_program()
     low, high = planner.area_range
-    fills = planner.filler is not None
+    fills, keeps = planner.filler is not None, getattr(planner, "keeper", None) is not None
     language_model = words.reader()
     with gr.Blocks(title="Floor plan generator", fill_width=True) as demo:
         with gr.Row(elem_id="head"):
@@ -234,16 +257,16 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                 model3d = gr.Model3D(label="3D model: drag to turn, scroll to zoom", clear_color=(1.0, 1.0, 1.0, 1.0), height=480, camera_position=(90, 28, None),
                                      elem_id="model", visible=False)
         shown = [sheet, model3d, facts, programs, *get, get_blend, change, to_keep, said, at]
-        is_saved = lambda p: (SAVED_DIR / p["id"]).exists()
+        is_saved = lambda p: saved.is_saved(p, SAVED_DIR)
         keep_button = lambda p: gr.update(value="Remove from saved" if is_saved(p) else "Save plan")
 
         def saved_button(showing: bool = False):
             n = len(saved.load(SAVED_DIR)) if local else 0
             return gr.update(value="Back to new plans" if showing else f"Saved plans ({n})", visible=showing or n > 0)
 
-        def show(plans: list[dict], k: int, full: bool, new: bool = False):
+        def show(plans: list[dict], k: int, full: bool, new: bool = False, keep=()):
             p, files = plans[k], plans[k]["files"][full]
-            return (page.plan_sheet(p, k, len(plans), new, full), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
+            return (page.plan_sheet(p, k, len(plans), new, full, keeps, keep), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
                     files["image"], files["pdf"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), gr.update(visible=p["fills"] and "saved" not in p), keep_button(p), "", k)
 
         def nothing(how, area_m2, corners, title="", text=""):
@@ -306,7 +329,16 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
 
         def turn_furniture(plans, k, event: gr.SelectData):
             full = bool(event.value["furniture"])
-            return full, *show(plans, k, full)
+            return full, *show(plans, k, full, keep=event.value.get("keep", ()))
+
+        def draw_rest(plans, k, full, event: gr.EventData, progress=gr.Progress()):
+            """New plans around the rooms that were marked on the sheet. The plan they come from stays the first one, to compare."""
+            keep = sorted(int(i) for i in event.keep)
+            found = redraw(planner, plans[k], keep, lambda t, n: progress((t - 1) / MAX_TRIES, desc=f"{n} of {WANT - 1} plans found, drawing {AHEAD} more"))
+            if len(found) == 1:
+                text = f"No other plan fits around {'this room' if len(keep) == 1 else 'these rooms'} in {MAX_TRIES} tries. Try again, or keep {'another one' if len(keep) == 1 else 'fewer'}."
+                return gr.skip(), gr.skip(), *[{said: text}.get(c, gr.skip()) for c in shown]
+            return found, gr.update(value=page.strip(found, 1), visible=True), *show(found, 1, full, new=True)
 
         def turn_saved(plans, k, new, how, area_m2, corners, full):
             """Save the plan on the sheet, or take it out again. While the saved plans are shown, the next one takes its place."""
@@ -362,7 +394,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
         button.click(run, [size, area, building, mode, wish, rooms, seed, furnished], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at, furnished], model3d, show_progress="hidden")
         choice.select(pick_plan, [made, furnished], shown, show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
         sheet.select(turn_furniture, [made, at], [furnished, *shown], show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
-        look = [sheet.edit, upload.upload, upload.clear, change.click, size.change, button.click]  # all of these show something new
+        look = [sheet.edit, upload.upload, upload.clear, change.click, size.change, button.click, sheet.retry]  # all of these show something new
         for event in look:
             event(lambda: (None, saved_button()), None, [before, to_saved], show_progress="hidden")
         demo.load(saved_button, None, to_saved, show_progress="hidden")
@@ -370,6 +402,7 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
             model_of, [made, at, furnished], model3d, show_progress="hidden")
         to_saved.click(look_at_saved, [made, at, before, size, area, building, furnished], [before, to_saved, made, choice, *shown], show_progress="hidden").then(
             model_of, [made, at, furnished], model3d, show_progress="hidden")
+        sheet.retry(draw_rest, [made, at, furnished], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at, furnished], model3d, show_progress="hidden")
         to_cad.click(open_cad, [made, at, furnished], said, show_progress_on=said)
         to_blender.click(open_blender, [made, at, furnished], [get_blend, said], show_progress_on=said)
     return demo
@@ -379,6 +412,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--ckpt", type=Path, default=DEFAULT_CKPT)
     p.add_argument("--outline_ckpt", type=Path, default=OUTLINE_CKPT, help="weights that fill a building outline")
+    p.add_argument("--keep_ckpt", type=Path, default=KEEP_CKPT, help="weights that draw rooms around rooms that stay")
     p.add_argument("--device", choices=("mps", "cuda", "cpu"))
     p.add_argument("--port", type=int, default=7861)
     p.add_argument("--share", action="store_true", help="also create a temporary public Gradio link")
@@ -389,7 +423,7 @@ def main(argv=None) -> int:
     if not FLOORS.exists():
         print(f"no training floors at {FLOORS}; build them with: python -m src.v2.data")
         return 1
-    planner = Planner(args.ckpt, args.device, args.outline_ckpt)
+    planner = Planner(args.ckpt, args.device, args.outline_ckpt, args.keep_ckpt)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"ready on {planner.device}")
     build_demo(planner, local=not args.share).launch(server_name="127.0.0.1", server_port=args.port, share=args.share, allowed_paths=[str(OUTPUT_DIR), str(SAVED_DIR)],

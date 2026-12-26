@@ -101,19 +101,22 @@ def fulfil(model, requests: list[tuple[float, int]], sampler: RoomProgramSampler
 
 
 def several(model, sampler, area: float | None, rooms, want: int = 4, max_tries: int = MAX_TRIES, seed: int = 0, device: str = "cpu",
-            on_try=None, ahead: int = 8, outer: Polygon | None = None) -> list[dict]:
+            on_try=None, ahead: int = 8, outer: Polygon | None = None, program: dict | None = None) -> list[dict]:
     """Up to `want` different plans for one request, in the order they were drawn. Each one passes every rule.
     Plans with a wide hall (`wide_hall`) are only returned when there is no other.
 
-    With `outer` (the outside of a building, around (0, 0)), every plan fills it, and the area follows from it."""
+    With `outer` (the outside of a building, around (0, 0)), every plan fills it, and the area follows from it.
+    With `program` (from `around`), every plan has these rooms, and the kept ones stay where they are."""
     found, wide, given = [], [], {}
     if outer is not None:
         inner = inside_of(outer)
         area, given = ROOMS_SHARE * inner.area, {"outline": ring(inner).tolist()}
+    if program is not None:
+        area = program["area_m2"]
     for t in range(0, max_tries, ahead):
         if on_try:
             on_try(t + 1, len(found))
-        programs = [sampler.sample(area, rooms) | given for _ in range(min(ahead, max_tries - t))]
+        programs = [program or sampler.sample(area, rooms) | given for _ in range(min(ahead, max_tries - t))]
         for k, (p, drawn) in enumerate(zip(programs, generate(model, programs, seed=seed + 1000 * t, device=device)), t + 1):
             if done := finish(p, drawn, area, outer):
                 (wide if done["plan"]["wide_hall"] else found).append({"area": area, "rooms": len(p["rooms"]), "tries": k} | done)

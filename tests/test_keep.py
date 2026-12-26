@@ -95,3 +95,34 @@ def test_stretched_homes_keep_straight_walls_and_stay_on_the_canvas():
         assert (np.isclose(c, np.roll(c, -1, 0)).any(1)).all()
     huge = stretched(FLOOR, np.array([50.0, 50.0]))
     assert max(np.abs(r["corners"]).max() for r in huge["rooms"]) == pytest.approx(COORD_SCALE)
+
+
+def test_the_page_draws_the_rest_again_and_keeps_the_old_plan_to_compare(tmp_path, monkeypatch):
+    import app_v2
+    from src.v2 import page
+    monkeypatch.setattr(app_v2, "OUTPUT_DIR", tmp_path / "runs")
+    monkeypatch.setattr(app_v2, "SAVED_DIR", tmp_path / "saved")
+    plan = build_plan(SHAPES, G, 51.0)
+    asked = []
+
+    class Fake:
+        device, area_range, filler, keeper, found = "cpu", (25, 190), None, "weights", 2
+        usual_area = lambda self, rooms: (30, 60)
+        result = lambda self, k: {"area": 51, "rooms": 5, "tries": k + 1, "plan": plan, "groups": plan["groups"], "types": [""] * 5, "drawn": [ccw(s) for s in SHAPES]}
+        plans = lambda self, *a, **k: [self.result(0)]
+
+        def redraw(self, done, keep, seed, on_try):
+            asked.append((keep, done["outer"], len(done["drawn"])))
+            return [self.result(k) for k in range(self.found)]
+
+    old = app_v2.make(Fake(), 51, 5, 7)["plans"][0]
+    assert "data-redraw" in page.plan_sheet(old, 0, 1, can_keep=True) and "data-redraw" not in page.plan_sheet(old, 0, 1)
+    assert page.plan_sheet(old, 0, 1, can_keep=True, keep=[1, 4]).count('class="kept"') == 4  # in the list and in the drawing
+    calls = {f.fn.__name__: f.fn for f in app_v2.build_demo(Fake()).fns.values() if f.fn}
+    event = type("E", (), {"keep": [4, 1]})()
+    found, _, sheet, *_ = calls["draw_rest"]([old], 0, True, event, progress=lambda *a, **k: None)
+    assert asked == [([1, 4], None, 5)] and len(found) == 3 and "before" in found[0] and "Before" in page.strip(found)
+    assert ("The rooms you kept", "2, unchanged") in found[1]["checks"] and "Rooms kept" in sheet and "Seed" not in sheet
+    Fake.found = 0
+    made, *_, said, at = calls["draw_rest"]([old], 0, True, event, progress=lambda *a, **k: None)
+    assert "plans" not in str(made) and "No other plan fits around these rooms in 32 tries" in said
