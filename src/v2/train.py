@@ -10,6 +10,7 @@ Rules carried over from v1 (docs/v1_review_and_v2_plan.md, C12):
 Usage:
   python -m src.v2.train --run runs/v2_pilot --steps 20000                # from scratch or resume
   python -m src.v2.train --run runs/overfit --overfit 100 --steps 3000   # gate G3: overfit 100 floors
+  python -m src.v2.train --run runs/keep --init step.pt --outline --keep 0.7   # draw rooms around rooms that stay
 """
 
 from __future__ import annotations
@@ -75,8 +76,19 @@ def save_ckpt(path: Path, state: dict) -> None:
     os.replace(tmp, path)
 
 
+def keep_some(valid: torch.Tensor, room_idx: torch.Tensor, share: float, gen: torch.Generator | None = None) -> torch.Tensor:
+    """Which corners belong to rooms that are given finished: in `share` of the homes, 1 to all but one of the rooms."""
+    B, R = len(valid), int(room_idx.max()) + 1
+    real = torch.zeros(B, R, dtype=torch.bool).scatter_reduce(1, room_idx, valid, "amax")
+    n = real.sum(1)
+    order = torch.rand(B, R, generator=gen).masked_fill(~real, 2.0).argsort(1).argsort(1)  # a random rank for every room
+    k = 1 + (torch.rand(B, generator=gen) * (n - 1)).long().clamp(max=(n - 2).clamp(min=0))
+    k = torch.where((n > 1) & (torch.rand(B, generator=gen) < share), k, 0)
+    return (order < k[:, None]).gather(1, room_idx) & valid
+
+
 def diffusion_loss(model, sched, batch, device, cond_drop: float, gen: torch.Generator | None = None,
-                   outline_drop: float = 0.0) -> torch.Tensor:
+                   outline_drop: float = 0.0, keep: float = 0.0) -> torch.Tensor:
     """gen: a CPU generator for repeatable validation noise. It leaves the global random state, which drives training,
     alone: reseeding that at every evaluation would make training replay the same noise and batches."""
     x0 = batch["corners"].to(device)
@@ -93,6 +105,9 @@ def diffusion_loss(model, sched, batch, device, cond_drop: float, gen: torch.Gen
     drop = torch.rand(x0.shape[0], device=device) < cond_drop if cond_drop > 0 else None
     if outline_drop > 0:  # some homes are drawn without their outline, so the model can still do both
         b["outline_valid"] = b["outline_valid"] & (torch.rand(x0.shape[0], device=device) >= outline_drop)[:, None]
+    if keep > 0:  # kept rooms are shown as they are, and only the other rooms count
+        b["kept"] = keep_some(batch["valid"].cpu(), batch["room_idx"].cpu(), keep, gen).to(device)
+        xt, valid = torch.where(b["kept"][..., None], x0, xt), valid & ~b["kept"]
     pred = model(xt, t, b, drop)
     err = ((pred - noise) ** 2).sum(-1)
     return (err * valid).sum() / valid.sum()
@@ -128,6 +143,8 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--outline", action="store_true", help="give the model the building's outline (src/v2/outline.py)")
     ap.add_argument("--outline_drop", type=float, default=0.2, help="share of homes drawn without their outline")
+    ap.add_argument("--keep", type=float, default=0.0, help="share of homes in which some rooms are given finished")
+    ap.add_argument("--stretch", type=float, default=0.0, help="make training homes up to this share longer or wider at random (against memorizing)")
     ap.add_argument("--rooms", type=int, default=0, help="only homes with an outline and up to this many rooms (quick trials)")
     ap.add_argument("--init", type=Path, help="start from the weights of this checkpoint; new parts start fresh")
     args = ap.parse_args()
@@ -140,7 +157,7 @@ def main() -> int:
     log = run / "log.jsonl"
     repair_log(log)
 
-    train_ds = FloorDataset("train", args.data, augment=args.overfit == 0, seed=args.seed, outlines=args.outline)
+    train_ds = FloorDataset("train", args.data, augment=args.overfit == 0, seed=args.seed, outlines=args.outline, stretch=args.stretch)
     if args.rooms:
         train_ds.floors = [f for f in train_ds.floors if f.get("outline") and len(f["rooms"]) <= args.rooms]
     if args.overfit:
@@ -153,13 +170,13 @@ def main() -> int:
                         num_workers=args.workers, persistent_workers=args.workers > 0)
     val_loader = DataLoader(val_fixed, batch_size=args.batch)
 
-    cfg = ModelConfig(dim=args.dim, layers=args.layers, heads=max(1, args.dim // 32), outline=args.outline)
+    cfg = ModelConfig(dim=args.dim, layers=args.layers, heads=max(1, args.dim // 32), outline=args.outline, keep=args.keep > 0)
     if args.overfit:
         cfg.cond_drop = 0.0
     model = CornerDenoiser(cfg).to(device)
     if args.init:
         start = model.load_state_dict(torch.load(args.init, map_location=device, weights_only=False)["ema"], strict=False)
-        if start.unexpected_keys or any(not k.startswith("outline_in") for k in start.missing_keys):
+        if start.unexpected_keys or any(not k.startswith(("outline_in", "kept_emb")) for k in start.missing_keys):
             raise ValueError(f"{args.init} is a different model: {start}")
     ema = copy.deepcopy(model).eval()
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
@@ -201,7 +218,7 @@ def main() -> int:
                 g["lr"] = lr_at(step)
             model.train()
             with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-                loss = diffusion_loss(model, sched, batch, device, cfg.cond_drop, outline_drop=args.outline_drop if args.outline and not args.overfit else 0.0)
+                loss = diffusion_loss(model, sched, batch, device, cfg.cond_drop, outline_drop=args.outline_drop if args.outline and not args.overfit else 0.0, keep=args.keep)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
@@ -214,13 +231,12 @@ def main() -> int:
 
             if step % args.eval_every == 0 or step == end:
                 ema.eval()
-                g = torch.Generator().manual_seed(0)
-                vl = []
+                val = {}
                 with torch.no_grad():
-                    for vb in val_loader:
-                        vl.append(diffusion_loss(ema, sched, vb, device, 0.0, g).item())
-                rec = {"step": step, "train_loss": float(np.mean(running)), "val_loss": float(np.mean(vl)),
-                       "lr": lr_at(step), "sec": round(time.monotonic() - t0, 1)}
+                    for name, keep in (("val_loss", 0.0), ("val_loss_kept", 1.0))[: 2 if args.keep else 1]:
+                        g = torch.Generator().manual_seed(0)
+                        val[name] = float(np.mean([diffusion_loss(ema, sched, vb, device, 0.0, g, keep=keep).item() for vb in val_loader]))
+                rec = {"step": step, "train_loss": float(np.mean(running)), **val, "lr": lr_at(step), "sec": round(time.monotonic() - t0, 1)}
                 running = []
                 append_log(log, rec)
                 print(json.dumps(rec), flush=True)
