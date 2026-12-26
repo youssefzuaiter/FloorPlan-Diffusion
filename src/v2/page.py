@@ -169,6 +169,8 @@ CSS = f"""
 #downloads > * {{ flex: 0 0 auto !important; min-width: 0 !important; width: auto !important; }}
 #downloads .label {{ color: var(--pencil); font-size: 15px; }}
 #said, #said p {{ color: var(--ink); margin: 0; }}
+.note {{ font-size: 14px; line-height: 1.5; color: var(--pencil); margin: 18px 0 8px; max-width: 75ch; }}
+.note a {{ color: var(--green); text-decoration: underline; }}
 
 /* the rooms, on the sheet beside the drawing */
 .schedule {{ width: 262px; border-left: 1.5px solid var(--ink); padding: 14px 10px; overflow: auto; max-height: clamp(360px, 57vh, 640px); box-sizing: border-box; }}

@@ -204,8 +204,9 @@ DRAW_IT = ("Click the corners of your building on the grid, or upload a .dxf dra
            "on a layer called OUTLINE if there is more in the drawing.")
 
 
-def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
-    """`local`: only people on this computer can open the page, so its buttons may start programs here (never with --share)."""
+def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Blocks:
+    """`local`: only people on this computer can open the page, so its buttons may start programs here (never with --share).
+    `note`: a line at the bottom, for people who don't know where the plans come from."""
     cad, blender = cad_program() if local else None, blender_program()
     low, high = planner.area_range
     fills, keeps = planner.filler is not None, getattr(planner, "keeper", None) is not None
@@ -402,6 +403,8 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
             model_of, [made, at, furnished], model3d, show_progress="hidden")
         to_saved.click(look_at_saved, [made, at, before, size, area, building, furnished], [before, to_saved, made, choice, *shown], show_progress="hidden").then(
             model_of, [made, at, furnished], model3d, show_progress="hidden")
+        if note:
+            gr.HTML(f'<p class="note">{note}</p>')
         sheet.retry(draw_rest, [made, at, furnished], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at, furnished], model3d, show_progress="hidden")
         to_cad.click(open_cad, [made, at, furnished], said, show_progress_on=said)
         to_blender.click(open_blender, [made, at, furnished], [get_blend, said], show_progress_on=said)
