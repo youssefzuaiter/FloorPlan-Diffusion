@@ -77,9 +77,9 @@ class Planner:
         return several(self.model if outer is None else self.filler, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer)
 
     def redraw(self, done: dict, keep: list[int], seed: int, on_try=None, want: int = WANT - 1) -> list[dict]:
-        """New plans in which the rooms `keep` of a finished plan stay as they are."""
-        return several(self.keeper, None, None, None, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=done["outer"],
-                       program=around(done, keep, done["outer"]))
+        """New plans in which the rooms `keep` of a finished plan stay as they are, and the outside of the building."""
+        program, outer = around(done, keep)
+        return several(self.keeper, None, None, None, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer, program=program)
 
     def usual_area(self, rooms) -> tuple[int, int] | None:
         return self.chosen.usual_area(rooms) if isinstance(rooms, dict) else self.usual.get(rooms)

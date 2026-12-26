@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import numpy as np
+from shapely.affinity import translate
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-from src.v2.build import WALL_OUT, build_plan
+from src.v2.build import WALL_OUT, build_plan, frame_of
 from src.v2.data import MAX_CORNERS
 from src.v2.draw import room_names
-from src.v2.outline import ring
+from src.v2.outline import MAX_OUTLINE, ring
 from src.v2.sample import ACCEPT_OVERLAP_SHARE, ACCEPT_REPAIR_SHARE, WALL_BRIDGE_M, RoomProgramSampler, evaluate_layout, generate
 
 MAX_TRIES = 32
 ROOMS_SHARE = 0.957        # of the space inside the outside walls: rooms, without the inside walls (median of the training homes)
 KEEP_AREA_TOL = 0.05       # with kept rooms nothing is scaled, so the area may be this much off
+KEEP_ASK = 1.1             # the other rooms are asked this much larger: finished homes came out 7 % too small (docs/v2_keep_rooms.md)
 ACCEPT_OUTLINE_SHARE = 0.10  # the drawn rooms may leave out, or stick out by, this share of a given outline
 
 
@@ -53,11 +55,16 @@ def finish(program: dict, drawn: list, area: float, outer: Polygon | None = None
     return {"plan": plan, "groups": plan["groups"], "asked": groups, "types": types, "polygons_m": layout["polygons_m"], "drawn": drawn}
 
 
-def around(done: dict, keep: list[int], outer: Polygon | None = None) -> dict:
-    """The program for new plans in which some rooms of a finished plan stay as they are: name, place and walls. The whole plan
-    is moved so that its middle is at (0, 0), as in the training homes, unless it fills an outline (`outer`)."""
-    rooms, (x0, y0, x1, y1) = [], unary_union(done["plan"]["rooms"]).bounds
+def around(done: dict, keep: list[int]) -> tuple[dict, Polygon | None]:
+    """The program for new plans in which some rooms of a finished plan stay as they are: name, place and walls. The outside of the
+    building stays too: it comes second, and is None when the model can't be given it (several blocks, or too many corners).
+    The whole plan is moved so that its middle is at (0, 0), as in the training homes, unless it already filled an outline."""
+    rooms, outer, (x0, y0, x1, y1) = [], done.get("outer"), unary_union(done["plan"]["rooms"]).bounds
     move = np.array([0.0, 0.0]) if outer is not None else -np.array([x0 + x1, y0 + y1]) / 2
+    if outer is None:
+        own = translate(done["plan"]["outer"], *move)
+        usable = isinstance(own, Polygon) and not own.interiors and frame_of(own) is not None
+        outer = own if usable and len(ring(inside_of(own))) <= MAX_OUTLINE else None
     for i, (room, cell, group, kind, was) in enumerate(zip(done["plan"]["rooms"], done["plan"]["cells"], done["groups"], done["types"], done["drawn"])):
         r = {"group": group, "type": kind, "area_m2": room.area, "corners": (np.asarray(was) + move).tolist()}
         if i in keep:
@@ -65,7 +72,15 @@ def around(done: dict, keep: list[int], outer: Polygon | None = None) -> dict:
             c = np.roll(c, -int(np.argmin(np.hypot(*(c - np.asarray(was)[0]).T))), axis=0)
             r |= {"corners": (c + move).tolist() if len(c) <= MAX_CORNERS else r["corners"], "keep": (np.array(cell.exterior.coords) + move).tolist()}
         rooms.append(r)
-    return {"area_m2": sum(r["area_m2"] for r in rooms), "rooms": rooms} | ({} if outer is None else {"outline": ring(inside_of(outer)).tolist()})
+    return {"area_m2": sum(r["area_m2"] for r in rooms), "rooms": rooms} | ({} if outer is None else {"outline": ring(inside_of(outer)).tolist()}), outer
+
+
+def asked(program: dict) -> dict:
+    """What the model is told. Around kept rooms nothing is scaled afterwards, so it has to aim a bit higher (an outline fixes the size)."""
+    if "outline" in program or not any("keep" in r for r in program["rooms"]):
+        return program
+    rooms = [r if "keep" in r else r | {"area_m2": KEEP_ASK * r["area_m2"]} for r in program["rooms"]]
+    return program | {"area_m2": program["area_m2"] + sum(r["area_m2"] for r in rooms) - sum(r["area_m2"] for r in program["rooms"]), "rooms": rooms}
 
 
 def fulfil(model, requests: list[tuple[float, int]], sampler: RoomProgramSampler, max_tries: int = MAX_TRIES,
@@ -117,7 +132,7 @@ def several(model, sampler, area: float | None, rooms, want: int = 4, max_tries:
         if on_try:
             on_try(t + 1, len(found))
         programs = [program or sampler.sample(area, rooms) | given for _ in range(min(ahead, max_tries - t))]
-        for k, (p, drawn) in enumerate(zip(programs, generate(model, programs, seed=seed + 1000 * t, device=device)), t + 1):
+        for k, (p, drawn) in enumerate(zip(programs, generate(model, [asked(p) for p in programs], seed=seed + 1000 * t, device=device)), t + 1):
             if done := finish(p, drawn, area, outer):
                 (wide if done["plan"]["wide_hall"] else found).append({"area": area, "rooms": len(p["rooms"]), "tries": k} | done)
         if len(found) >= want:

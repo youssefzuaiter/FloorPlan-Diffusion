@@ -3,7 +3,8 @@
 import numpy as np
 import pytest
 import torch
-from shapely.geometry import Polygon
+from shapely.affinity import translate
+from shapely.geometry import MultiPolygon, Polygon, box
 
 from src.v2.build import build_plan
 from src.v2.data import MAX_CORNERS
@@ -74,16 +75,33 @@ def test_older_weights_draw_the_same_with_the_new_input():
 def test_a_finished_plan_becomes_the_start_of_a_new_one():
     plan = build_plan(SHAPES, G, 51.0)
     done = {"plan": plan, "groups": plan["groups"], "types": [""] * len(G), "drawn": [ccw(s) for s in SHAPES]}
-    p = around(done, [1])
+    p, outer = around(done, [1])
     x0, y0, x1, y1 = (f([Polygon(r["corners"]).bounds[k] for r in p["rooms"]]) for k, f in enumerate((min, min, max, max)))
     assert "keep" in p["rooms"][1] and sum("keep" in r for r in p["rooms"]) == 1 and max(abs(x0 + x1), abs(y0 + y1)) < 1.0
     assert Polygon(p["rooms"][1]["corners"]).area == pytest.approx(plan["rooms"][1].area, abs=0.01)
-    before = [np.array(r["corners"]) for r in around(done, list(range(len(G))))["rooms"]]
-    again = finish(p, before, p["area_m2"])
+    before = [np.array(r["corners"]) for r in around(done, list(range(len(G))))[0]["rooms"]]
+    assert outer.area == pytest.approx(plan["outer"].area) and "outline" in p and max(abs(outer.bounds[0] + outer.bounds[2]), abs(outer.bounds[1] + outer.bounds[3])) < 0.01
+    again = finish(p, before, p["area_m2"], outer)
+    assert again["plan"]["outer"].symmetric_difference(outer).area < 0.001 * outer.area  # the building stays as it was
     cell = Polygon(p["rooms"][1]["keep"])  # the old rooms are one valid answer, and the kept one may not have moved at all
     assert again["plan"]["cells"][1].symmetric_difference(cell).area < 0.01 * cell.area and again["groups"][1] == done["groups"][1]
     moved = [r + ([3.0, 0.0] if i == 1 else [0.0, 0.0]) for i, r in enumerate(before)]
-    assert finish(p, moved, p["area_m2"]) is None
+    assert finish(p, moved, p["area_m2"], outer) is None
+    given = translate(plan["outer"], 5, 0)  # a home that filled a given outline is not moved
+    assert around(done | {"outer": given}, [1])[1] is given
+    two = done | {"plan": plan | {"outer": MultiPolygon([box(0, 0, 4, 4), box(9, 0, 12, 4)])}}
+    program, none = around(two, [1])  # the model can't be given a building in two blocks: only the rooms stay
+    assert none is None and "outline" not in program and "keep" in program["rooms"][1]
+
+
+def test_the_model_is_asked_for_larger_rooms_only_around_kept_ones():
+    from src.v2.request import KEEP_ASK, asked
+    room = lambda area, **more: {"group": 1, "area_m2": area, "corners": [[0, 0]] * 4} | more
+    kept, plain = {"area_m2": 30, "rooms": [room(10, keep=[[0, 0]]), room(20)]}, {"area_m2": 30, "rooms": [room(10), room(20)]}
+    got = asked(kept)
+    assert [r["area_m2"] for r in got["rooms"]] == [10, 20 * KEEP_ASK] and abs(got["area_m2"] - (10 + 20 * KEEP_ASK)) < 1e-9
+    assert kept["area_m2"] == 30 and kept["rooms"][1]["area_m2"] == 20  # the plan is still checked against what the person wants
+    assert asked(plain) is plain and asked(kept | {"outline": [[0, 0]]})["area_m2"] == 30
 
 
 def test_stretched_homes_keep_straight_walls_and_stay_on_the_canvas():

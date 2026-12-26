@@ -33,7 +33,7 @@ group 3.8 %.
 - **Both kinds of request:** half of the homes come with their outline (`--outline_drop 0.5`), so that the rooms of a hand-drawn building can be kept too.
 - 40,000 steps, batch 64, `notebooks/colab_v2_keep.ipynb`.
 
-**Registered before the training run:**
+**Registered before the first training run:**
 
 1. **Check at step 5,000:** at least **6 %** of the drawings for the 39 development homes pass (8 drawings each). If not, the run stops: it would be no better than without training.
 2. **Which step:** the one of 10,000, 20,000, 30,000 and 40,000 with the most passing drawings on the development homes (39 by area, 19 with an outline, 8 drawings each). The check
@@ -45,3 +45,40 @@ group 3.8 %.
 5. If 3 or 4 is missed, the app does not offer to keep rooms for that kind of request.
 
 Reported, not decisive: how much the other rooms change, and the share of plans with a large hall. The test homes are not used.
+
+## First run: stopped by the early check (26 December 2026)
+
+At step 5,000, **7 of 312 drawings passed (2.2 %, needed 6 %)**, a plan within 8 tries for 6 of 39 homes. The run stopped as registered, and the check homes were not used.
+Repeated on a Mac with the same weights and seed: exactly the same numbers. What was wrong, all on the 39 development homes, 8 drawings each (312):
+
+| | Rooms fit together | Pass everything |
+|---|---|---|
+| 80,000-step weights, nothing kept | 65.1 % | 23.1 % |
+| Finished outline model (step 40,000), nothing kept | 63.5 % | 20.8 % |
+| **The start of this run (outline step 10,000), nothing kept** | 41.7 % | **8.7 %** |
+| After 5,000 steps, nothing kept | 44.9 % | 10.6 % |
+| After 5,000 steps, rooms kept | 19.6 % | 0.6 % (another seed: 2.2 %) |
+
+1. **The start was too weak.** It was chosen for its low validation loss, but that says little about how many finished plans pass. The later weights draw more than twice as many usable homes.
+2. **The homes came out 7 % too small.** Normally a plan is scaled to the requested area. Around kept rooms nothing can be scaled, so 35 of the 61 homes whose rooms fitted were
+   more than 5 % off. Asking for the other rooms 10 % larger brings the median to -0.8 %, but alone it helps little: 16 instead of 9 of 624 drawings.
+3. **The model had too little to hold on to.** In a given building, 12.5 % of the drawings already passed (19 homes, 152 drawings). When the outside of the old plan stays
+   as well, the same weights pass **6.4 %** (19 of 296, 37 homes) instead of 2.9 %.
+
+## Second run
+
+Changes: it starts from the finished outline model (step 40,000), and **the outside of the building stays together with the kept rooms**. Only a plan whose outside the model can't be
+given (several blocks, or more than 32 corners) is redrawn without it, with the other rooms asked 10 % larger. `--outline_drop 0.2`, as in the outline training; everything else as before.
+
+This makes the promise of the app smaller: the kept rooms and the building stay, everything else inside is new.
+
+**Registered before the second run:**
+
+1. **Check at step 10,000:** at least **10 %** of the drawings for the 39 development homes pass (8 drawings each, seed 571000). If not, the run stops. Later than in the first run, because
+   the model was still learning at step 5,000, and stricter, because at 6 % the 80 % below would be out of reach.
+2. **Which step:** as before, on the development homes (seeds 571100, 571200).
+3. **In the building of the old plan** (the 190 homes from made-up wishes): **at least 80 %** within 32 tries, kept rooms and outside unchanged. Homes without a usable outside count too.
+4. **In a given building** (the 93 homes): **at least 80 %** within 32 tries.
+5. If 3 or 4 is missed, the app does not offer to keep rooms for that kind of request.
+
+The check homes are the same as before and still unused.

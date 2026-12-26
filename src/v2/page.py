@@ -322,7 +322,7 @@ def plan_sheet(p: dict, k: int, of: int, new: bool = False, furnished: bool = Tr
         return f'<li data-room="{i}"{mark(i)}{press(i, name)}><i style="background:{TINT[GROUPS[g]]}"></i><span>{escape(name)}</span><b>{area:.1f} m²</b>{more}</li>'
 
     names = "".join(row(*r) for r in p["rooms"])
-    rest = ('<div class="keep"><p>Click the rooms you want to keep.</p><button type="button" data-redraw hidden></button></div>') if can_keep and len(p["rooms"]) > 1 else ""
+    rest = ('<div class="keep"><p>Click the rooms you want to keep. The outside of the building stays too.</p><button type="button" data-redraw hidden></button></div>') if can_keep and len(p["rooms"]) > 1 else ""
     return (f'<figure class="sheet{" new" if new else ""}"><div class="edge"><div class="paper"><div class="drawing"><img src="{_picture(p["files"][furnished]["image"])}" alt="Floor plan {k + 1}">'
             f'<svg class="rooms" viewBox="{left:.3f} {top:.3f} {w:.3f} {h:.3f}" aria-hidden="true">{rooms}</svg></div>'
             f'<div class="schedule"><h3>Rooms<label><input type="checkbox" data-furniture{" checked" if furnished else ""}>Furniture</label></h3><ul>{names}</ul>{rest}</div></div>{_block([("Plan", _named(p, k) if "saved" in p or "before" in p else f"{k + 1} of {of}"), *p["facts"]])}</div></figure>')
@@ -361,7 +361,7 @@ const tellKept = () => {  // the button under the room list says what will happe
   const rows = element.querySelectorAll('.schedule li').length, n = kept().length, left = rows - n, b = box.querySelector('button');
   b.hidden = !n || !left;
   b.textContent = left === 1 ? 'Redraw the other room' : `Redraw the other ${left} rooms`;
-  box.querySelector('p').textContent = !n ? 'Click the rooms you want to keep.' : left ? `${n} room${n > 1 ? 's stay' : ' stays'} exactly as ${n > 1 ? 'they are' : 'it is'}.` : 'Leave at least one room to draw again.';
+  box.querySelector('p').textContent = !n ? 'Click the rooms you want to keep. The outside of the building stays too.' : left ? `${n} room${n > 1 ? 's stay' : ' stays'} exactly as ${n > 1 ? 'they are' : 'it is'}.` : 'Leave at least one room to draw again.';
 };
 const keepRoom = i => {
   element.querySelectorAll(`[data-room="${i}"]`).forEach(r => r.classList.toggle('kept'));
