@@ -475,6 +475,8 @@ def frame_of(outer: Polygon) -> Polygon | None:
     """The outer outline of a building -> the centre lines of its outside cells, or None when a part is too narrow."""
     d = WALL_OUT - WALL_IN / 2
     f = set_precision(outer.buffer(-d, join_style="mitre").simplify(GRID / 2), GRID)
+    if not isinstance(outer.buffer(-WALL_OUT, join_style="mitre"), Polygon):  # the outside walls meet: no way through
+        return None
     same = isinstance(f, Polygon) and f.buffer(d, join_style="mitre").symmetric_difference(outer).area < 0.001 * outer.area
     return f if same else None
 

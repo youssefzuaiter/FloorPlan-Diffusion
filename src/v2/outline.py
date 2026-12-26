@@ -15,6 +15,7 @@ from shapely.affinity import rotate, scale, translate
 from shapely.geometry import LineString, Polygon
 from shapely.ops import polygonize, unary_union
 
+from src.v2.build import WALL_OUT
 from src.v2.data import remove_short_steps
 
 MAX_OUTLINE = 32       # corners given to the model
@@ -113,6 +114,8 @@ def check_outline(p: Polygon, hint: str = "") -> Polygon:
         raise OutlineError(f"The building is {max(x1 - x0, y1 - y0):.1f} m long. The longest side can be {2 * HALF_CANVAS:.1f} m.")
     if len(p.exterior.coords) - 1 > MAX_OUTLINE:
         raise OutlineError(f"The outline has {len(p.exterior.coords) - 1} corners. It can have {MAX_OUTLINE} at most.")
+    if not isinstance(p.buffer(-WALL_OUT, join_style="mitre"), Polygon):
+        raise OutlineError(f"Part of the building is too narrow: the two outside walls alone are {200 * WALL_OUT:.0f} cm thick. Make the narrowest part wider.")
     return p
 
 
