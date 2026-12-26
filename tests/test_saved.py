@@ -63,7 +63,7 @@ def test_the_buttons_go_to_the_saved_plans_and_back(plans, monkeypatch):
     before, button, _, _, *shown = turn(plans, 1, None, *rest)
     assert button["value"] == "Saved plans (1)" and any(isinstance(s, str) and s.startswith("Saved.") for s in shown)
     before, button, made, _, sheet, *_ = look(plans, 1, None, *rest)
-    assert before == (plans, 1) and button["value"] == "Back to the new plans" and [p["id"] for p in made] == [plans[1]["id"]] and "<b>Saved" not in sheet
+    assert before == (plans, 1) and button["value"] == "Back to new plans" and [p["id"] for p in made] == [plans[1]["id"]] and "<b>Saved" not in sheet
     after = look(made, 0, before, *rest)
     assert after[0] is None and after[2] is plans and after[-1] == 1
     gone = turn(made, 0, before, *rest)  # the last saved plan is removed while it is shown: back to the new ones

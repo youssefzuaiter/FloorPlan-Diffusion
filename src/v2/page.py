@@ -54,7 +54,7 @@ CSS = f"""
 .gradio-container :is(button, input, summary, [tabindex]):focus-visible {{ outline: 3px solid var(--green) !important; outline-offset: 2px; }}
 
 #head {{ align-items: center; justify-content: space-between; }}
-#head button {{ min-width: 150px; font-size: 15px; padding: 9px 16px; min-height: 42px; }}
+#head button {{ min-width: 170px; white-space: nowrap; font-size: 15px; padding: 9px 16px; min-height: 42px; }}
 
 /* a description in words */
 #words {{ gap: 10px; align-items: stretch; margin-top: 2px; }}
@@ -165,7 +165,9 @@ CSS = f"""
 #take {{ gap: 10px; align-items: center; flex-wrap: wrap; }}
 #take > * {{ flex: 0 0 auto !important; min-width: 0 !important; width: auto !important; }}
 #take button, #take a {{ font-size: 15px; padding: 9px 16px; min-height: 42px; width: auto; }}
-#take .gap {{ flex: 1 1 auto !important; }}
+#downloads {{ gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto; }}
+#downloads > * {{ flex: 0 0 auto !important; min-width: 0 !important; width: auto !important; }}
+#downloads .label {{ color: var(--pencil); font-size: 15px; }}
 #said, #said p {{ color: var(--ink); margin: 0; }}
 
 /* the rooms, on the sheet beside the drawing */
@@ -213,7 +215,7 @@ CSS = f"""
   .titleblock {{ grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); }}
   .titleblock > div {{ border-left: 0; padding: 8px 10px; }}
   .schedule ul {{ columns: 1; }}
-  #take > * {{ flex: 1 1 auto !important; }} #take .gap {{ display: none; }} #take button, #take a {{ width: 100%; }}
+  #take > * {{ flex: 1 1 auto !important; }} #downloads {{ margin-left: 0; width: 100% !important; }} #downloads > * {{ flex: 1 1 40% !important; }} #downloads .label {{ flex: 1 1 100% !important; }} #take button, #take a {{ width: 100%; }}
   .top h1 {{ font-size: 26px; }}
   #words {{ flex-wrap: wrap; }} #words > * {{ flex: 1 1 100% !important; }}
 }}

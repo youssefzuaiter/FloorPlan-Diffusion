@@ -1,7 +1,10 @@
 """How well a description in words fills in the form (src/v2/words.py). The expected answers were written before any model read them.
 
 Usage: PYTHONPATH=. python scripts/v2_words_eval.py --set dev|check [--model qwen2.5:3b]
-Rooms not named in the expected answer are not said in the text, so the form must keep its lowest number. area None = not said."""
+Rooms not named in the expected answer are not said in the text, so the form must keep its lowest number. area None = not said.
+
+Target, written on 26 December 2026 before any model read a sentence: with `--set check`, run once, at least 16 of the 20 descriptions
+completely right and at least 90 % of the fields. If it is missed, the app does not offer the text box."""
 
 import argparse
 import json
