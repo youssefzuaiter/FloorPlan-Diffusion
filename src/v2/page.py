@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+from datetime import date
 from html import escape
 from pathlib import Path
 
@@ -51,6 +52,9 @@ CSS = f"""
 .gradio-container {{ background: var(--board) !important; font-size: 16px; }}
 .gradio-container > .main {{ max-width: 1500px; margin: 0 auto; padding: 20px 28px 48px !important; }}
 .gradio-container :is(button, input, summary, [tabindex]):focus-visible {{ outline: 3px solid var(--green) !important; outline-offset: 2px; }}
+
+#head {{ align-items: center; justify-content: space-between; }}
+#head button {{ min-width: 150px; font-size: 15px; padding: 9px 16px; min-height: 42px; }}
 
 /* a description in words */
 #words {{ gap: 10px; align-items: stretch; margin-top: 2px; }}
@@ -306,7 +310,11 @@ def plan_sheet(p: dict, k: int, of: int, new: bool = False, furnished: bool = Tr
     names = "".join(row(*r) for r in p["rooms"])
     return (f'<figure class="sheet{" new" if new else ""}"><div class="edge"><div class="paper"><div class="drawing"><img src="{_picture(p["files"][furnished]["image"])}" alt="Floor plan {k + 1}">'
             f'<svg class="rooms" viewBox="{left:.3f} {top:.3f} {w:.3f} {h:.3f}" aria-hidden="true">{rooms}</svg></div>'
-            f'<div class="schedule"><h3>Rooms<label><input type="checkbox" data-furniture{" checked" if furnished else ""}>Furniture</label></h3><ul>{names}</ul></div></div>{_block([("Plan", f"{k + 1} of {of}"), *p["facts"]])}</div></figure>')
+            f'<div class="schedule"><h3>Rooms<label><input type="checkbox" data-furniture{" checked" if furnished else ""}>Furniture</label></h3><ul>{names}</ul></div></div>{_block([("Plan", _named(p, k) if "saved" in p else f"{k + 1} of {of}"), *p["facts"]])}</div></figure>')
+
+
+def _named(p: dict, k: int) -> str:
+    return f"Saved {(d := date.fromisoformat(p['saved'][:10])).day} {d:%b}" if "saved" in p else f"Plan {k + 1}"
 
 
 def strip(plans: list[dict], at: int = 0) -> str:
@@ -314,7 +322,7 @@ def strip(plans: list[dict], at: int = 0) -> str:
         (left, top, w, h), x, y = p["frame"], *zip(*(c for shape in p["shapes"] for c in shape))
         building = ((min(x) - .4 - left) / w, (min(y) - .4 - top) / h, (max(x) + .4 - left) / w, (max(y) + .4 - top) / h)
         return (f'<button type="button" data-plan="{k}" aria-pressed="{str(k == at).lower()}"><img src="{_picture(p["files"][False]["image"], building)}" alt="">'
-                f'<span><b>Plan {k + 1}</b>{"<br>".join(escape(x) for x in p["compare"])}</span></button>')
+                f'<span><b>{_named(p, k)}</b>{"<br>".join(escape(x) for x in p["compare"])}</span></button>')
     return f'<div class="strip">{"".join(button(k, p) for k, p in enumerate(plans))}</div>'
 
 
