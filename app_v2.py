@@ -6,11 +6,12 @@ drawing out; opens a plan in AutoCAD (or another CAD program) and Blender when t
 
 The model (src/v2) draws room shapes, src/v2/build.py turns them into a building, and every plan is checked. If a plan
 fails a check, another one is drawn, up to 32 times. Ask for a number of rooms, or choose which rooms. With weights trained on
-outlines (src.v2.train --outline), the plans can fill a building outline, drawn on the page or from a .dxf file. With Ollama on this
-computer, the form can be filled in from a description. Version 1 (pixels) is still in app.py.
+outlines (src.v2.train --outline), the plans can fill a building outline, drawn on the page or from a .dxf file; with weights
+trained to keep rooms (--keep), some rooms of such a plan can stay while the others are drawn again. With Ollama on this computer, the
+form can be filled in from a description. Version 1 (pixels) is still in app.py.
 
-Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt). Outlines need their own weights
-(--outline_ckpt); without them the upload is hidden.
+Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt). Outlines and keeping rooms need their
+own weights (--outline_ckpt, --keep_ckpt); without them these parts of the page are hidden.
 """
 
 import argparse
@@ -47,7 +48,7 @@ OUTLINE_CKPT = ROOT / "outputs" / "v2" / "outline40k_d3236f2" / "step_040000.pt"
 FLOORS = ROOT / "data" / "processed" / "v2" / "floors.jsonl"
 OUTPUT_DIR = ROOT / "outputs" / "app_v2"
 SAVED_DIR = ROOT / "outputs" / "saved_plans"
-KEEP_CKPT = ROOT / "outputs" / "v2" / "keep40k" / "keep.pt"
+KEEP_CKPT = ROOT / "outputs" / "v2" / "keep40k-2_96b299a" / "step_040000.pt"
 AHEAD = 8        # plans drawn at the same time
 WANT = 4         # plans to choose from
 KEEP_RUNS = 20   # newest plans kept in outputs/app_v2
@@ -77,9 +78,9 @@ class Planner:
         return several(self.model if outer is None else self.filler, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer)
 
     def redraw(self, done: dict, keep: list[int], seed: int, on_try=None, want: int = WANT - 1) -> list[dict]:
-        """New plans in which the rooms `keep` of a finished plan stay as they are."""
-        return several(self.keeper, None, None, None, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=done["outer"],
-                       program=around(done, keep, done["outer"]))
+        """New plans in which the rooms `keep` of a finished plan stay as they are, and the outside of the building."""
+        program, outer = around(done, keep)
+        return several(self.keeper, None, None, None, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer, program=program)
 
     def usual_area(self, rooms) -> tuple[int, int] | None:
         return self.chosen.usual_area(rooms) if isinstance(rooms, dict) else self.usual.get(rooms)
@@ -204,8 +205,9 @@ DRAW_IT = ("Click the corners of your building on the grid, or upload a .dxf dra
            "on a layer called OUTLINE if there is more in the drawing.")
 
 
-def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
-    """`local`: only people on this computer can open the page, so its buttons may start programs here (never with --share)."""
+def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Blocks:
+    """`local`: only people on this computer can open the page, so its buttons may start programs here (never with --share).
+    `note`: a line at the bottom, for people who don't know where the plans come from."""
     cad, blender = cad_program() if local else None, blender_program()
     low, high = planner.area_range
     fills, keeps = planner.filler is not None, getattr(planner, "keeper", None) is not None
@@ -217,8 +219,9 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
         with gr.Row(elem_id="words", visible=language_model is not None):
             told = gr.Textbox(show_label=False, container=False, max_length=600, scale=1, elem_id="told",
                               placeholder="Describe the home: a flat of about 90 m² for a couple with two children, two bathrooms and a storage room")
-            fill = gr.Button("Fill in the form", scale=0)
+            fill = gr.Button("Draw this home", scale=0)
         heard = gr.Markdown(elem_id="heard", visible=False)
+        clear = gr.State(False)  # was the description understood?
         made, at, building, furnished = gr.State([]), gr.State(0), gr.State(None), gr.State(True)
         before = gr.State(None)  # the new plans, while the saved ones are shown: (plans, which one)
         with gr.Row():
@@ -266,7 +269,8 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
 
         def show(plans: list[dict], k: int, full: bool, new: bool = False, keep=()):
             p, files = plans[k], plans[k]["files"][full]
-            return (page.plan_sheet(p, k, len(plans), new, full, keeps, keep), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
+            # rooms can only be kept in a building that was given: for plans by area it missed its target (docs/v2_keep_rooms.md)
+            return (page.plan_sheet(p, k, len(plans), new, full, keeps and p["fills"], keep), gr.update(visible=True), gr.update(value=page.checks(p), visible=True), gr.update(visible=True),
                     files["image"], files["pdf"], files["dxf"], files["glb"], gr.update(value=files["blend"], visible=Path(files["blend"]).exists()), gr.update(visible=p["fills"] and "saved" not in p), keep_button(p), "", k)
 
         def nothing(how, area_m2, corners, title="", text=""):
@@ -277,13 +281,17 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
         def fill_in(text, how_big):
             """The form from a description. A building that is being drawn keeps its size."""
             if not (text or "").strip():
-                return gr.skip(), gr.skip(), gr.skip(), gr.update(value="Type a description first, for example: two bedrooms, 75 m².", visible=True)
+                return gr.skip(), gr.skip(), gr.skip(), gr.update(value="Type a description first, for example: two bedrooms, 75 m².", visible=True), False
             try:
                 found = words.understood(words.ask(text.strip()[:600], language_model), text, planner.usual_area, planner.area_range)
             except words.WordsError as e:
-                return gr.skip(), gr.skip(), gr.skip(), gr.update(value=str(e), visible=True)
+                return gr.skip(), gr.skip(), gr.skip(), gr.update(value=str(e), visible=True), False
             return (found["area"] if how_big == BY_AREA else gr.skip(), BY_ROOM, found["wish"],
-                    gr.update(value=f"I understood: {words.in_words(found)} Correct the form if needed, then draw.", visible=True))
+                    gr.update(value=f"I understood: {words.in_words(found)} To change something, correct the form and click Draw plans.", visible=True), True)
+
+        def go_on(understood):
+            if not understood:  # the reason is on the page already; this only ends the chain before anything is drawn
+                raise gr.Error("not understood", visible=False, print_exception=False)
 
         def start_again(how, area_m2, corners):
             return gr.update(visible=how == BY_AREA), gr.update(visible=how == BY_BUILDING), [], gr.update(visible=False), *nothing(how, area_m2, corners)
@@ -381,8 +389,6 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
                 return gr.update(), f"That did not work: {e}"
             return gr.update(value=file, visible=True), f"Opened plan {k + 1} in Blender." if local else "The Blender file is ready to download."
 
-        for event in (fill.click, told.submit):
-            event(fill_in, [told, size], [area, mode, wish, heard], show_progress_on=fill)
         area.change(lambda a, plans: gr.skip() if plans else page.empty_sheet(a), [area, made], sheet, show_progress="hidden", trigger_mode="always_last")
         size.change(start_again, [size, area, building], [area, drawing, made, choice, *shown], show_progress="hidden")
         upload.upload(take, [upload, area], [building, read, made, choice, *shown], show_progress="hidden")
@@ -390,11 +396,19 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
         sheet.edit(drawn, None, [building, read, upload, sheet], show_progress="hidden", trigger_mode="always_last")
         change.click(start_again, [size, area, building], [area, drawing, made, choice, *shown], show_progress="hidden")
         mode.change(lambda how: (gr.update(visible=how == BY_ROOM), gr.update(visible=how == BY_NUMBER)), mode, [pick, count], show_progress="hidden")
-        button.click(None, js="() => { if (innerWidth <= 900) document.getElementById('sheet').scrollIntoView({block: 'start'}); }")
-        button.click(run, [size, area, building, mode, wish, rooms, seed, furnished], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at, furnished], model3d, show_progress="hidden")
+        to_sheet = "() => { if (innerWidth <= 900) document.getElementById('sheet').scrollIntoView({block: 'start'}); }"
+        button.click(None, js=to_sheet)
+        reading = lambda text: gr.update(value="Reading your description …", visible=True) if (text or "").strip() else gr.skip()
+        told_well = [event(reading, told, heard, show_progress="hidden").then(fill_in, [told, size], [area, mode, wish, heard, clear], show_progress_on=fill).then(
+            go_on, clear, None, show_progress="hidden") for event in (told.submit, fill.click)]
+        for draw in (button.click, *(e.success for e in told_well)):
+            draw(run, [size, area, building, mode, wish, rooms, seed, furnished], [made, choice, *shown], show_progress_on=sheet).then(
+                model_of, [made, at, furnished], model3d, show_progress="hidden")
         choice.select(pick_plan, [made, furnished], shown, show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
         sheet.select(turn_furniture, [made, at], [furnished, *shown], show_progress="hidden").then(model_of, [made, at, furnished], model3d, show_progress="hidden")
-        look = [sheet.edit, upload.upload, upload.clear, change.click, size.change, button.click, sheet.retry]  # all of these show something new
+        look = [sheet.edit, upload.upload, upload.clear, change.click, size.change, button.click, sheet.retry, *(e.success for e in told_well)]  # all of these show something new
+        for e in told_well:
+            e.success(None, js=to_sheet)
         for event in look:
             event(lambda: (None, saved_button()), None, [before, to_saved], show_progress="hidden")
         demo.load(saved_button, None, to_saved, show_progress="hidden")
@@ -402,6 +416,8 @@ def build_demo(planner: Planner, local: bool = True) -> gr.Blocks:
             model_of, [made, at, furnished], model3d, show_progress="hidden")
         to_saved.click(look_at_saved, [made, at, before, size, area, building, furnished], [before, to_saved, made, choice, *shown], show_progress="hidden").then(
             model_of, [made, at, furnished], model3d, show_progress="hidden")
+        if note:
+            gr.HTML(f'<p class="note">{note}</p>')
         sheet.retry(draw_rest, [made, at, furnished], [made, choice, *shown], show_progress_on=sheet).then(model_of, [made, at, furnished], model3d, show_progress="hidden")
         to_cad.click(open_cad, [made, at, furnished], said, show_progress_on=said)
         to_blender.click(open_blender, [made, at, furnished], [get_blend, said], show_progress_on=said)

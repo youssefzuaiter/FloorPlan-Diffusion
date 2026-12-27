@@ -6,7 +6,7 @@ Then the redrawing. A drawing counts when it passes every rule of the app and th
   PYTHONPATH=. python scripts/v2_keep_eval.py --homes homes.jsonl --ckpt keep.pt --seed 2 --tries 32 --out result.jsonl
 
 The wishes are those of scripts/v2_wish_eval.py; with --make --outlines (and the weights for outlines), every plan fills the
-outline of a validation home instead. In every home, 1 to half of its rooms are kept, chosen at random.
+outline of a validation home instead. In every home, 1 to half of its rooms are kept, chosen at random, and the outside of the building.
 --all goes on after the first plan (share of all drawings). --need 0.1 ends with an error when fewer drawings pass.
 """
 
@@ -24,7 +24,7 @@ from src.v2.build import WALL_OUT, frame_of
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.outline import outline_of, ring
-from src.v2.request import MAX_TRIES, around, finish, fulfil, several
+from src.v2.request import MAX_TRIES, around, asked, finish, fulfil, several
 from src.v2.sample import ChosenRoomsSampler, RoomProgramSampler, generate, load_model
 
 
@@ -34,9 +34,10 @@ def picks(seed: int, i: int, n: int) -> list[int]:
     return sorted(g.permutation(n)[: int(g.integers(1, max(2, n // 2) + 1))].tolist())
 
 
-def home_of(done: dict, keep: list[int], outer: Polygon | None = None) -> dict:
-    before = around(done, list(range(len(done["groups"]))), outer)["rooms"]
-    return {"keep": keep, "program": around(done, keep, outer), "before": [np.round(r["corners"], 3).tolist() for r in before], "outer": None if outer is None else ring(outer).tolist()}
+def home_of(done: dict, keep: list[int]) -> dict:
+    before = around(done, list(range(len(done["groups"]))))[0]["rooms"]
+    program, outer = around(done, keep)
+    return {"keep": keep, "program": program, "before": [np.round(r["corners"], 3).tolist() for r in before], "outer": None if outer is None else ring(outer).tolist()}
 
 
 def fill_outlines(model, n: int, seed: int, device: str) -> list[dict | None]:
@@ -87,7 +88,7 @@ if __name__ == "__main__":
         else:
             lists = ChosenRoomsSampler(RoomProgramSampler(load_floors(split="train")), seed=a.seed)
             done = fulfil(model, wishes(a.n, a.seed), lists, MAX_TRIES, a.seed, device, ahead=4)
-        homes = [home_of(d, picks(a.seed, i, len(d["groups"])), d.get("outer")) for i, d in enumerate(done) if d and d["plan"]]
+        homes = [home_of(d, picks(a.seed, i, len(d["groups"]))) for i, d in enumerate(done) if d and d["plan"]]
         a.make.parent.mkdir(parents=True, exist_ok=True)
         a.make.write_text("".join(json.dumps(h) + "\n" for h in homes))
         print(f"{len(homes)} homes of {a.n} requests, rooms kept:", dict(sorted(Counter(len(h["keep"]) for h in homes).items())))
@@ -100,7 +101,7 @@ if __name__ == "__main__":
         todo = [h for h in homes if a.all or h["tries"] is None]
         for b in range(0, len(todo), 48):
             part = todo[b:b + 48]
-            for h, drawn in zip(part, generate(model, [h["program"] for h in part], seed=a.seed + 1000 * t + b, device=device)):
+            for h, drawn in zip(part, generate(model, [asked(h["program"]) for h in part], seed=a.seed + 1000 * t + b, device=device)):
                 h["drawn"] += 1
                 if done := finish(h["program"], drawn, h["program"]["area_m2"], Polygon(h["outer"]) if h["outer"] else None):
                     h["passed"] += 1

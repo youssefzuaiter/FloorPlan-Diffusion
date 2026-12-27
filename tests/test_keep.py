@@ -3,7 +3,8 @@
 import numpy as np
 import pytest
 import torch
-from shapely.geometry import Polygon
+from shapely.affinity import translate
+from shapely.geometry import MultiPolygon, Polygon, box
 
 from src.v2.build import build_plan
 from src.v2.data import MAX_CORNERS
@@ -74,16 +75,33 @@ def test_older_weights_draw_the_same_with_the_new_input():
 def test_a_finished_plan_becomes_the_start_of_a_new_one():
     plan = build_plan(SHAPES, G, 51.0)
     done = {"plan": plan, "groups": plan["groups"], "types": [""] * len(G), "drawn": [ccw(s) for s in SHAPES]}
-    p = around(done, [1])
+    p, outer = around(done, [1])
     x0, y0, x1, y1 = (f([Polygon(r["corners"]).bounds[k] for r in p["rooms"]]) for k, f in enumerate((min, min, max, max)))
     assert "keep" in p["rooms"][1] and sum("keep" in r for r in p["rooms"]) == 1 and max(abs(x0 + x1), abs(y0 + y1)) < 1.0
     assert Polygon(p["rooms"][1]["corners"]).area == pytest.approx(plan["rooms"][1].area, abs=0.01)
-    before = [np.array(r["corners"]) for r in around(done, list(range(len(G))))["rooms"]]
-    again = finish(p, before, p["area_m2"])
+    before = [np.array(r["corners"]) for r in around(done, list(range(len(G))))[0]["rooms"]]
+    assert outer.area == pytest.approx(plan["outer"].area) and "outline" in p and max(abs(outer.bounds[0] + outer.bounds[2]), abs(outer.bounds[1] + outer.bounds[3])) < 0.01
+    again = finish(p, before, p["area_m2"], outer)
+    assert again["plan"]["outer"].symmetric_difference(outer).area < 0.001 * outer.area  # the building stays as it was
     cell = Polygon(p["rooms"][1]["keep"])  # the old rooms are one valid answer, and the kept one may not have moved at all
     assert again["plan"]["cells"][1].symmetric_difference(cell).area < 0.01 * cell.area and again["groups"][1] == done["groups"][1]
     moved = [r + ([3.0, 0.0] if i == 1 else [0.0, 0.0]) for i, r in enumerate(before)]
-    assert finish(p, moved, p["area_m2"]) is None
+    assert finish(p, moved, p["area_m2"], outer) is None
+    given = translate(plan["outer"], 5, 0)  # a home that filled a given outline is not moved
+    assert around(done | {"outer": given}, [1])[1] is given
+    two = done | {"plan": plan | {"outer": MultiPolygon([box(0, 0, 4, 4), box(9, 0, 12, 4)])}}
+    program, none = around(two, [1])  # the model can't be given a building in two blocks: only the rooms stay
+    assert none is None and "outline" not in program and "keep" in program["rooms"][1]
+
+
+def test_the_model_is_asked_for_larger_rooms_only_around_kept_ones():
+    from src.v2.request import KEEP_ASK, asked
+    room = lambda area, **more: {"group": 1, "area_m2": area, "corners": [[0, 0]] * 4} | more
+    kept, plain = {"area_m2": 30, "rooms": [room(10, keep=[[0, 0]]), room(20)]}, {"area_m2": 30, "rooms": [room(10), room(20)]}
+    got = asked(kept)
+    assert [r["area_m2"] for r in got["rooms"]] == [10, 20 * KEEP_ASK] and abs(got["area_m2"] - (10 + 20 * KEEP_ASK)) < 1e-9
+    assert kept["area_m2"] == 30 and kept["rooms"][1]["area_m2"] == 20  # the plan is still checked against what the person wants
+    assert asked(plain) is plain and asked(kept | {"outline": [[0, 0]]})["area_m2"] == 30
 
 
 def test_stretched_homes_keep_straight_walls_and_stay_on_the_canvas():
@@ -115,14 +133,34 @@ def test_the_page_draws_the_rest_again_and_keeps_the_old_plan_to_compare(tmp_pat
             asked.append((keep, done["outer"], len(done["drawn"])))
             return [self.result(k) for k in range(self.found)]
 
-    old = app_v2.make(Fake(), 51, 5, 7)["plans"][0]
+    building = plan["outer"]
+    old = app_v2.make(Fake(), 51, 5, 7, outer=building)["plans"][0]
     assert "data-redraw" in page.plan_sheet(old, 0, 1, can_keep=True) and "data-redraw" not in page.plan_sheet(old, 0, 1)
     assert page.plan_sheet(old, 0, 1, can_keep=True, keep=[1, 4]).count('class="kept"') == 4  # in the list and in the drawing
     calls = {f.fn.__name__: f.fn for f in app_v2.build_demo(Fake()).fns.values() if f.fn}
     event = type("E", (), {"keep": [4, 1]})()
     found, _, sheet, *_ = calls["draw_rest"]([old], 0, True, event, progress=lambda *a, **k: None)
-    assert asked == [([1, 4], None, 5)] and len(found) == 3 and "before" in found[0] and "Before" in page.strip(found)
+    assert asked == [([1, 4], building, 5)] and len(found) == 3 and "before" in found[0] and "Before" in page.strip(found)
     assert ("The rooms you kept", "2, unchanged") in found[1]["checks"] and "Rooms kept" in sheet and "Seed" not in sheet
     Fake.found = 0
     made, *_, said, at = calls["draw_rest"]([old], 0, True, event, progress=lambda *a, **k: None)
     assert "plans" not in str(made) and "No other plan fits around these rooms in 32 tries" in said
+
+
+def test_rooms_can_only_be_kept_in_a_building_that_was_given(tmp_path, monkeypatch):
+    """Around rooms of a plan by area, too few homes got a new plan in the check (76.1 %, the target was 80 %): not offered."""
+    import app_v2
+    monkeypatch.setattr(app_v2, "OUTPUT_DIR", tmp_path / "runs")
+    monkeypatch.setattr(app_v2, "SAVED_DIR", tmp_path / "saved")
+    plan = build_plan(SHAPES, G, 51.0)
+
+    class Fake:
+        device, area_range, filler, keeper = "cpu", (25, 190), "weights", "weights"
+        usual_area = lambda self, rooms: (30, 60)
+        plans = lambda self, *a, **k: [{"area": 51, "rooms": 5, "tries": 1, "plan": plan, "groups": plan["groups"], "types": [""] * 5, "drawn": [ccw(s) for s in SHAPES]}]
+
+    sheet = lambda planner, p: {f.fn.__name__: f.fn for f in app_v2.build_demo(planner).fns.values() if f.fn}["pick_plan"]([p], True, type("E", (), {"index": 0})())[0]
+    by_area, in_building = (app_v2.make(Fake(), 51, 5, 7, outer=o)["plans"][0] for o in (None, plan["outer"]))
+    assert "data-redraw" in sheet(Fake(), in_building) and "data-redraw" not in sheet(Fake(), by_area)
+    monkeypatch.setattr(Fake, "keeper", None)
+    assert "data-redraw" not in sheet(Fake(), in_building)  # no weights for it

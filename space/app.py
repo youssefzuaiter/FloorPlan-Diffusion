@@ -33,7 +33,10 @@ def draw(which: str, programs: list[dict], seed: int) -> list:
 
 
 request.generate = lambda model, programs, seed=0, device="cpu": draw(next(k for k, m in WEIGHTS.items() if m is model), programs, seed)
-demo = app_v2.build_demo(planner, local=False)
+NOTE = """These plans are first ideas drawn by a computer. No architect has checked them, and they are not for building. An outline you upload is only used to draw your plans.
+Trained on <a href="https://zenodo.org/record/2613548" target="_blank" rel="noopener">CubiCasa5K</a> (CC BY-NC-SA 4.0), so not for commercial use.
+<a href="https://github.com/youssefzuaiter/FloorPlan-Diffusion" target="_blank" rel="noopener">Code, measurements and limits</a>"""
+demo = app_v2.build_demo(planner, local=False, note=NOTE)
 
 if __name__ == "__main__":
     demo.launch(allowed_paths=[str(app_v2.OUTPUT_DIR)], max_file_size="10mb", ssr_mode=False, theme=page.theme(), css=page.CSS, head=page.HEAD, footer_links=[])

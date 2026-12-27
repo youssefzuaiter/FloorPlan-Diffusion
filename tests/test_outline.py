@@ -12,7 +12,7 @@ import torch
 from shapely.affinity import translate
 from shapely.geometry import Polygon
 
-from src.v2.build import build_plan
+from src.v2.build import build_plan, frame_of
 from src.v2.data import GROUPS, MAX_CORNERS
 from src.v2.dataset import encode
 from src.v2.export import save_dxf
@@ -195,3 +195,11 @@ def test_the_board_only_makes_buildings_with_straight_walls_that_do_not_cross():
     assert out["longer"] == [[0, 0], [8, 0]] and out["crossing"] == [[0, 0], [8, 0], [8, 6], [4, 6]]
     assert out["moved"][0] == [-7.3, -4] and out["moved"][5] == [-7.3, 4] and out["typed"][2:4] == [[6, 1.45], [2, 1.45]]
     assert out["through"] is None and out["long"] is None and out["unchanged"]
+
+
+def test_a_building_with_no_way_through_is_refused_with_a_reason():
+    corners = lambda neck: [(0, 0), (6, 0), (6, 4), (8, 4), (8, 0), (14, 0), (14, 8), (8, 8), (8, 4 + neck), (6, 4 + neck), (6, 8), (0, 8)]
+    with pytest.raises(OutlineError, match="too narrow"):  # two walls of 25 cm leave no room in between
+        drawn_outline(corners(0.45))
+    assert frame_of(Polygon(corners(0.45))) is None and frame_of(Polygon(corners(0.9))) is not None
+    assert drawn_outline(corners(0.9)).area == pytest.approx(97.8)
