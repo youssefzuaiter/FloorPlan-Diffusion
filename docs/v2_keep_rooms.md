@@ -121,3 +121,6 @@ training, it says little about finished plans.
 - **The other rooms really change:** they cover their old place by 26 % and 34 % (median). In 5 homes of each kind the new plan is almost the old one (over 90 %).
 - **Large halls:** 45 of the 143 and 24 of the 85 plans, because the check stops at the first plan that passes. The app goes on and shows such a plan only when it finds no other.
 - These are plans of the app for validation outlines, with rooms picked at random, not a final test and not the choices of real people.
+
+**On the Mac** (27 December 2026): the same weights give exactly the Colab numbers for the 19 development homes in a given building (70 of 152 drawings). Tried in the app with an L-shaped
+building of 11 × 9 m: with one, two and three rooms kept, three new plans each time, in 5 to 8 seconds.

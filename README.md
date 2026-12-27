@@ -24,7 +24,7 @@ Furniture never changes which plans are shown, so all the numbers below stay as 
 
 ![The sheet to print: a plan at 1:100 with measurements and a room list](docs/v2_print_sheet.png)
 
-### Fill a building outline (latest version)
+### Fill a building outline
 
 Draw the outside of a building in the app: click its corners on a grid, drag a wall to move it, or click a length and type it. Walls always stay at right angles.
 
@@ -46,6 +46,25 @@ This needed training: 40,000 more steps on a free Colab GPU (71 minutes), with t
 - **Not copies:** validation loss rose during this training, so the plans were compared with the training homes. The typical plan is 49 % similar to its closest training home; real validation homes are 54 %. The closest one is 92 %.
 - **What fails:** many rooms in a small building (3 bedrooms and 2 bathrooms in 47 m²), and buildings with a deep notch. Of twelve simple shapes tried by hand, a U-shaped 14 × 10 m building was the only one without a plan (later tries found one now and then). By a rough count, only 7 of the 4,019 training homes with an outline have such a notch.
 - Requests without an outline still use the earlier weights and the numbers below. These are validation homes, not a final test.
+
+### Keep the rooms you like (latest version)
+
+In a building you drew or uploaded, click the rooms you like and press "Redraw the other rooms". They stay exactly where they are, the building stays too, and everything else is drawn again. The old plan stays beside the new ones to compare.
+
+![Kitchen and living room are kept, three new plans are drawn around them](docs/v2_keep_rooms.jpg)
+
+This needed another training on a free Colab GPU (71 minutes). The model sees the kept rooms finished and only learns to draw the others. The check homes are validation homes and made-up wishes the model had not redrawn before, with 1 to half of the rooms kept, picked at random. Targets were written down before the training:
+
+| | First drawing | Within 8 | Within 32 (the app's limit) | Target | |
+|---|---|---|---|---|---|
+| **In a building that was given** (93 homes) | 41.9 % | 77.4 % | **91.4 %** [83.9–95.6] | 80 % | met |
+| **In a plan by area**, its building stays (188 homes) | 14.4 % | 54.8 % | **76.1 %** [69.5–81.6] | 80 % | **missed** |
+
+- **Because of the miss, the app offers this only for a drawn or uploaded building,** as decided before the training.
+- **This was the second attempt.** The first training stopped itself after 5,000 steps, because only 2.2 % of its drawings could be used (6 % needed). It had started from a version that was too weak, and the building could still change its shape.
+- **The more rooms stay, the harder it gets:** in a given building 77 of 82 homes with one to three rooms kept got a new plan, and 8 of 11 with four or more.
+- **Sometimes little changes:** in 5 of the 85 new plans the other rooms were almost where they had been.
+- All measurements: [docs/v2_keep_rooms.md](docs/v2_keep_rooms.md). Not a final test.
 
 ### Choose the rooms, compare plans, open them in AutoCAD and Blender
 
@@ -156,7 +175,7 @@ Do the installation and dataset download from [How to Run](#how-to-run) first, t
 python -m src.v2.data        # builds data/processed/v2/floors.jsonl
 ```
 
-The trained weights (35 MB, and 41 MB for outlines) are not in Git. Train them with `notebooks/colab_v2_long.ipynb`, or directly:
+The trained weights (35 MB, and 41 MB each for outlines and for keeping rooms) are not in Git. Train them with `notebooks/colab_v2_long.ipynb`, or directly:
 
 ```bash
 python -m src.v2.train --run outputs/v2/long80k --steps 80000 --batch 64 --ckpt_every 5000 --eval_every 1000
@@ -171,6 +190,13 @@ To fill building outlines, train further from those weights with `--outline`, an
 ```bash
 python -m src.v2.train --run outputs/v2/outline40k --init outputs/v2/long80k/step_080000.pt --outline --steps 40000 --batch 64 --ckpt_every 5000 --eval_every 1000
 python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt --outline_ckpt outputs/v2/outline40k/step_040000.pt
+```
+
+To keep rooms, train further from the outline weights with `--keep` (or use `notebooks/colab_v2_keep.ipynb`), and add the result with `--keep_ckpt` (without it, rooms can't be marked):
+
+```bash
+python -m src.v2.train --run outputs/v2/keep40k --init outputs/v2/outline40k/step_040000.pt --outline --outline_drop 0.2 --keep 0.9 --stretch 0.12 --steps 40000 --batch 64 --ckpt_every 5000 --eval_every 1000
+python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt --outline_ckpt outputs/v2/outline40k/step_040000.pt --keep_ckpt outputs/v2/keep40k/step_040000.pt
 ```
 
 To score a checkpoint on the validation homes:
