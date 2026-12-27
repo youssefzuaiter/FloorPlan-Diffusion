@@ -85,8 +85,9 @@ def _has_number(text: str, value: float) -> bool:
     return re.search(rf"(?<![\w.]){re.escape(f'{value:g}')}(?!\.?\d)", plain) is not None
 
 
-def understood(answer: dict, text: str, usual_area, area_range: tuple[float, float]) -> dict:
-    """The model's answer -> {"wish": rooms, "area": m², "notes": what the person should know}. `usual_area(wish)` = (low, high)."""
+def understood(answer: dict, text: str, usual_area, area_range: tuple[float, float], own_building: bool = False) -> dict:
+    """The model's answer -> {"wish": rooms, "area": m², "notes": what the person should know}. `usual_area(wish)` = (low, high).
+    `own_building`: the home fills a building that was drawn or uploaded, so "area" is None, whatever size the text says."""
     notes, wish = [], {}
     whole = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None
     adults, children, offices, guests = (max(whole(answer.get(f)) or 0, 0) for f in ("adults", "children", "offices", "guest_rooms"))
@@ -113,7 +114,10 @@ def understood(answer: dict, text: str, usual_area, area_range: tuple[float, flo
     why = "No size given"
     if size is not None and not _has_number(text, size):
         size, why = None, "I am not sure about the size"  # numbers that are not in the text are often made up
-    if size is None:
+    if own_building:
+        area = None
+        notes.append("The size comes from your building.")
+    elif size is None:
         area = sum(usual_area(wish)) / 2
         notes.append(f"{why}, so I took {area:.0f} m², which is usual for these rooms.")
     else:
@@ -123,10 +127,11 @@ def understood(answer: dict, text: str, usual_area, area_range: tuple[float, flo
     other = [str(o).strip() for o in answer.get("other") or [] if str(o).strip() and not any(k in str(o).lower() for k in KNOWN)][:5]
     if other:
         notes.append(f"Not possible here: {', '.join(other)}.")
-    return {"wish": wish, "area": float(round(min(max(area, area_range[0]), area_range[1]))), "notes": notes}
+    return {"wish": wish, "area": None if area is None else float(round(min(max(area, area_range[0]), area_range[1]))), "notes": notes}
 
 
 def in_words(found: dict) -> str:
     """"**2 bedrooms, 1 bathroom, 85 m².** No size given …" """
     rooms = [f"{n} {NAMES[k][n != 1]}" for k, n in found["wish"].items() if n]
-    return f"**{', '.join(rooms)}, {found['area']:.0f} m².** {' '.join(found['notes'])}".strip()
+    size = [] if found["area"] is None else [f"{found['area']:.0f} m²"]
+    return f"**{', '.join(rooms + size)}.** {' '.join(found['notes'])}".strip()
