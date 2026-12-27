@@ -283,7 +283,7 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
             if not (text or "").strip():
                 return gr.skip(), gr.skip(), gr.skip(), gr.update(value="Type a description first, for example: two bedrooms, 75 m².", visible=True), False
             try:
-                found = words.understood(words.ask(text.strip()[:600], language_model), text, planner.usual_area, planner.area_range)
+                found = words.understood(words.ask(text.strip()[:600], language_model), text, planner.usual_area, planner.area_range, how_big == BY_BUILDING)
             except words.WordsError as e:
                 return gr.skip(), gr.skip(), gr.skip(), gr.update(value=str(e), visible=True), False
             return (found["area"] if how_big == BY_AREA else gr.skip(), BY_ROOM, found["wish"],

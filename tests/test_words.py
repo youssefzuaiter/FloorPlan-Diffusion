@@ -77,3 +77,9 @@ def test_a_text_without_a_home_in_it_is_refused():
             words.understood(nothing | answer, text, lambda wish: (40, 60), (25, 190))
     for text, answer in (("a flat for two", {"adults": 2}), ("one bedroom", {"bedrooms": 1}), ("60 m2", {"size": 60})):
         assert words.understood(nothing | answer, text, lambda wish: (40, 60), (25, 190))["wish"]["bedroom"] == 1
+
+
+def test_in_a_given_building_the_size_comes_from_the_building():
+    for text, said in (("two bedrooms", {}), ("two bedrooms, 300 m2", {"size": 300})):  # also when the text has a size
+        got = words.understood(EMPTY | {"bedrooms": 2} | said, text, usual, (30, 190), own_building=True)
+        assert got["area"] is None and words.in_words(got) == "**2 bedrooms, 1 bathroom or toilet.** The size comes from your building."

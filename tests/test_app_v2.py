@@ -207,6 +207,11 @@ def test_enter_in_the_description_draws_the_plans(monkeypatch):
         assert [fns[i].trigger_only_on_success for i in after(check) if named(i) == "run"] == [True]
     calls = {f.fn.__name__: f.fn for f in fns.values() if f.fn}
     assert calls["fill_in"]("  ", app_v2.BY_AREA)[-1] is False
+    monkeypatch.setattr(app_v2.words, "ask", lambda text, model: {"bedrooms": 2})
+    area, *_, heard, _ = calls["fill_in"]("two bedrooms", app_v2.BY_AREA)
+    assert area == 50 and "so I took 50 m²" in heard["value"]
+    *_, heard, understood = calls["fill_in"]("two bedrooms", app_v2.BY_BUILDING)
+    assert understood and "comes from your building" in heard["value"] and "m²" not in heard["value"]
     calls["go_on"](True)
     with pytest.raises(app_v2.gr.Error):
         calls["go_on"](False)
