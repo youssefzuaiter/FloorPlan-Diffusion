@@ -211,12 +211,12 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
     cad, blender = cad_program() if local else None, blender_program()
     low, high = planner.area_range
     fills, keeps = planner.filler is not None, getattr(planner, "keeper", None) is not None
-    language_model = words.reader()
+    language_model = words.reader()  # None: short descriptions still work, they are read by rule
     with gr.Blocks(title="Floor plan generator", fill_width=True) as demo:
         with gr.Row(elem_id="head"):
             gr.HTML(page.HEADING)
             to_saved = gr.Button(visible=False, scale=0, elem_id="to_saved")
-        with gr.Row(elem_id="words", visible=language_model is not None):
+        with gr.Row(elem_id="words"):
             told = gr.Textbox(show_label=False, container=False, max_length=600, scale=1, elem_id="told",
                               placeholder="Describe the home: a flat of about 90 m² for a couple with two children, two bathrooms and a storage room")
             fill = gr.Button("Draw this home", scale=0)
@@ -283,7 +283,7 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
             if not (text or "").strip():
                 return gr.skip(), gr.skip(), gr.skip(), gr.update(value="Type a description first, for example: two bedrooms, 75 m².", visible=True), False
             try:
-                found = words.understood(words.ask(text.strip()[:600], language_model), text, planner.usual_area, planner.area_range, how_big == BY_BUILDING)
+                found = words.understood(words.read(text.strip()[:600], language_model), text, planner.usual_area, planner.area_range, how_big == BY_BUILDING)
             except words.WordsError as e:
                 return gr.skip(), gr.skip(), gr.skip(), gr.update(value=str(e), visible=True), False
             return (found["area"] if how_big == BY_AREA else gr.skip(), BY_ROOM, found["wish"],

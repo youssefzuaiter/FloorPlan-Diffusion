@@ -1,6 +1,6 @@
 """How well a description in words fills in the form (src/v2/words.py). The expected answers were written before any model read them.
 
-Usage: PYTHONPATH=. python scripts/v2_words_eval.py --set dev|check [--model qwen2.5:3b]
+Usage: PYTHONPATH=. python scripts/v2_words_eval.py --set dev|check|short [--model qwen2.5:3b, or none]
 Rooms not named in the expected answer are not said in the text, so the form must keep its lowest number. area None = not said.
 
 Target, written on 26 December 2026 before any model read a sentence: with `--set check`, run once, at least 16 of the 20 descriptions
@@ -13,7 +13,7 @@ import argparse
 import json
 import time
 
-from src.v2.words import CHOICES, FIELDS, MODELS, SQUARE_FOOT, ask, understood
+from src.v2.words import CHOICES, FIELDS, MODELS, SQUARE_FOOT, WordsError, read, understood
 
 DEV = [  # used while writing the instructions
     ("A small flat for a couple, 55 m2", {"bedroom": 1}, 55),
@@ -74,21 +74,25 @@ SHORT = [  # what people type into a public page; written on 28 December 2026, b
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", choices=("dev", "check"), required=True)
-    ap.add_argument("--model", default=MODELS[0])
+    ap.add_argument("--set", choices=("dev", "check", "short"), required=True)
+    ap.add_argument("--model", default=MODELS[0], help="none: only what is read by rule, as on a page without a language model")
     a = ap.parse_args()
-    fields = right = whole = 0
+    fields = right = whole = silent = 0
     took = []
-    rows = DEV if a.set == "dev" else CHECK
+    rows = {"dev": DEV, "check": CHECK, "short": SHORT}[a.set]
     for text, want, area in rows:
         t = time.monotonic()
-        answer = ask(text, a.model)
+        try:
+            got = understood(read(text, None if a.model == "none" else a.model), text, lambda w: (1000, 1000), (0, 1000))  # 1000 = "no size given"
+        except WordsError as e:
+            got = {"wish": dict.fromkeys(FIELDS.values()), "area": -1, "notes": [f"I did not understand: {e}"]}
         took.append(time.monotonic() - t)
-        got = understood(answer, text, lambda w: (1000, 1000), (0, 1000))  # 1000 = "no size given"
         wrong = [f"{k}: {got['wish'][k]} not {w}" for k in FIELDS.values() for w in (want.get(k, CHOICES[k][0]),) if w is not None and got["wish"][k] != w]
         if abs(got["area"] - (area or 1000)) > 1:
             wrong.append(f"area: {got['area']:.0f} not {area}")
+        told = any("did not understand" in n or "not sure" in n for n in got["notes"])
+        silent += bool(wrong) and not told
         n = len(FIELDS) + 1
         fields, right, whole = fields + n, right + n - len(wrong), whole + (not wrong)
-        print("ok   " if not wrong else "WRONG", text[:80], "|", "; ".join(wrong), "|", json.dumps(answer.get("other"), ensure_ascii=False))
-    print(f"{a.model}: {whole} of {len(rows)} descriptions completely right, {right} of {fields} fields; {sum(took) / len(took):.1f} s each, longest {max(took):.1f} s")
+        print("ok   " if not wrong else "WRONG", text[:80], "|", "; ".join(wrong), "|", " ".join(n for n in got["notes"] if "No size given" not in n))
+    print(f"{a.model}: {whole} of {len(rows)} descriptions completely right, {right} of {fields} fields, {silent} wrong without a warning; {sum(took) / len(took):.1f} s each, longest {max(took):.1f} s")

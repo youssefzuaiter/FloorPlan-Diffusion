@@ -1,7 +1,7 @@
 """Fill in the form from a description in plain words ("a flat for two with a home office, about 70 m²").
 
-A small language model on this computer (Ollama) reads the text; nothing is sent anywhere. It only fills in the form: the
-person sees what was understood and corrects it before anything is drawn. Numbers are checked here, never taken on trust."""
+Short descriptions are read by rule (src/v2/short.py), the others by a small language model on this computer (Ollama); nothing is sent
+anywhere. Either only fills in the form: the person sees what was understood. Numbers are checked here, never taken on trust."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import unicodedata
 import urllib.request
 
 from src.v2.sample import ChosenRoomsSampler
+from src.v2.short import by_rule, notation
 
 SERVER = "http://127.0.0.1:11434"
 MODELS = ("qwen2.5:3b", "llama3.2:3b")  # the first one that is installed
@@ -78,11 +79,21 @@ def ask(text: str, model: str) -> dict:
         raise WordsError("The language model on this computer didn't answer. Fill in the form by hand, or try again.") from e
 
 
+def read(text: str, model: str | None) -> dict:
+    """What the text asks for. By rule when every word is known, otherwise by the language model; without one, the words left over are named."""
+    answer, left = by_rule(text)
+    if left and model is not None:
+        return ask(text, model) | (notation(text) or {})
+    if left:
+        answer["notes"].append(f"I did not understand: {', '.join(f'“{w}”' for w in dict.fromkeys(left))}.")
+    return answer
+
+
 def _has_number(text: str, value: float) -> bool:
     """Is this number written in the text? "1,400" counts as 1400, digits of other scripts count, the 2 of "m2" doesn't."""
     plain = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
-    plain = re.sub(r"(?<=\d)[., ](?=\d{3}\b)", "", plain).replace(",", ".")
-    return re.search(rf"(?<![\w.]){re.escape(f'{value:g}')}(?!\.?\d)", plain) is not None
+    joined = re.sub(r"(?<=\d)[., ](?=\d{3}\b)", "", plain)  # "1 400" is 1400, but in "3+1 130 m2" the size is 130: both are tried
+    return any(re.search(rf"(?<![\w.]){re.escape(f'{value:g}')}(?!\.?\d)", t.replace(",", ".")) for t in (joined, plain))
 
 
 def understood(answer: dict, text: str, usual_area, area_range: tuple[float, float], own_building: bool = False) -> dict:
@@ -127,6 +138,7 @@ def understood(answer: dict, text: str, usual_area, area_range: tuple[float, flo
     other = [str(o).strip() for o in answer.get("other") or [] if str(o).strip() and not any(k in str(o).lower() for k in KNOWN)][:5]
     if other:
         notes.append(f"Not possible here: {', '.join(other)}.")
+    notes += answer.get("notes") or []
     return {"wish": wish, "area": None if area is None else float(round(min(max(area, area_range[0]), area_range[1]))), "notes": notes}
 
 

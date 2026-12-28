@@ -45,6 +45,10 @@ def test_a_size_that_is_not_in_the_text_is_not_believed():
     assert read("شقة ٨٥ متر", bedrooms=2, size=85)["area"] == 85 and "No size given" in read("a home", bedrooms=2)["notes"][0]
 
 
+def test_a_size_after_another_number_is_believed():
+    assert read("3+1 130 m2", bedrooms=3, size=130)["notes"] == [] and read("a home of 1 400 sq ft", size=1400, size_unit="sqft")["area"] == 130
+
+
 def test_the_form_never_gets_a_home_that_is_too_small_to_choose():
     assert sum(read("an empty loft", bedrooms=0, bathrooms=0)["wish"].values()) >= 2
 
@@ -83,3 +87,56 @@ def test_in_a_given_building_the_size_comes_from_the_building():
     for text, said in (("two bedrooms", {}), ("two bedrooms, 300 m2", {"size": 300})):  # also when the text has a size
         got = words.understood(EMPTY | {"bedrooms": 2} | said, text, usual, (30, 190), own_building=True)
         assert got["area"] is None and words.in_words(got) == "**2 bedrooms, 1 bathroom or toilet.** The size comes from your building."
+
+
+# ---------------------------------------------------------------------------------------------- short descriptions, read by rule
+
+def by_rule(text):
+    """What the page says without any language model."""
+    return words.understood(words.read(text, None), text, usual, (30, 190))
+
+
+@pytest.mark.parametrize("text, bedrooms", (("3+1", 3), ("2+1", 2), ("1+1 daire", 1), ("3 + 1, 110 m²", 3), ("3+1'lik ev", 3), ("3,5+1", 3), ("4+2", 4)))
+def test_turkish_notation_first_the_bedrooms_then_the_living_room(text, bedrooms):
+    assert by_rule(text)["wish"]["bedroom"] == bedrooms
+
+
+def test_what_the_notation_asks_for_and_cannot_be_drawn_is_said():
+    assert any("one living room" in n for n in by_rule("4+2")["notes"]) and any("half room" in n for n in by_rule("3,5+1")["notes"])
+    assert by_rule("3+1")["notes"] == [n for n in by_rule("3+1")["notes"] if "No size given" in n]
+    assert any("inside" in n for n in by_rule("3+1 130 m² brüt")["notes"]) and by_rule("3+1 130 m² net")["notes"] == []
+
+
+def test_a_plus_that_is_not_the_notation():
+    assert words.notation("2+1 children") is None and words.notation("2 + 1 bathroom") is None and words.notation("+90 532 1+1111") is None
+
+
+@pytest.mark.parametrize("text, wish, area", (
+    ("2 bedrooms, 1 bathroom, 75 m²", {"bedroom": 2, "bath": 1}, 75),
+    ("three bedrooms, two baths, garage, 130 square metres", {"bedroom": 3, "bath": 2, "garage": 1}, 130),
+    ("An 80 m2 home for a couple with one child, one bathroom and a closet", {"bedroom": 2, "bath": 1, "closet": 1}, 80),
+    ("a flat of about 90 m² for a couple with two children, two bathrooms and a storage room", {"bedroom": 3, "bath": 2, "storage": 1}, 90),
+    ("2 yatak odalı 1 banyolu daire, 85 metrekare", {"bedroom": 2, "bath": 1}, 85),
+    ("2 YATAK ODASI, KİLER, ÇAMAŞIR ODASI 90 M2", {"bedroom": 2, "storage": 1, "utility": 1}, 90),
+    ("4 bedrooms and no garage", {"bedroom": 4}, 75),
+    ("2 bedrooms and a home office, 1,400 sq ft", {"bedroom": 3}, 130)))
+def test_plain_short_descriptions_need_no_language_model(text, wish, area):
+    got = by_rule(text)
+    assert got["wish"] == {k: low for k, (low, _) in words.CHOICES.items()} | wish and got["area"] == area
+    assert not any("understand" in n for n in got["notes"])
+
+
+def test_words_it_does_not_know_go_to_the_language_model_or_are_named_on_the_page(monkeypatch):
+    asked = []
+    monkeypatch.setattr(words, "ask", lambda text, model: asked.append(text) or EMPTY | {"bedrooms": 4, "guest_rooms": 1, "size": 120})
+    assert words.read("2 bedrooms, 75 m2", "some model")["bedrooms"] == 2 and asked == []
+    got = words.understood(words.read("3+1 ev, ebeveyn banyolu, 120 m2", "some model"), "3+1 ev, ebeveyn banyolu, 120 m2", usual, (30, 190))
+    assert len(asked) == 1 and got["wish"]["bedroom"] == 3  # the notation is certain, whatever the model makes of it
+    note = by_rule("2 bedrooms with a view of the sea, 75 m2")["notes"]
+    assert note[-1] == "I did not understand: “view”, “sea”."
+
+
+def test_a_room_without_a_clear_number_is_not_guessed():
+    assert "“closets”" in by_rule("2 bedrooms and lots of closets")["notes"][-1]
+    with pytest.raises(words.WordsError, match="no rooms, people or size"):
+        by_rule("what is the weather like tomorrow")
