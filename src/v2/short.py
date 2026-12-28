@@ -27,6 +27,7 @@ _ROOM = "|".join(f"(?P<{f}>{one})" for f, (one, _) in _ROOMS.items())
 _PLUS = re.compile(r"(?<![\d.,+])(?P<rooms>\d)(?P<half>[.,]5)?\s?\+\s?(?P<living>[0-3])(?![\d.,]*\d)(?:'?l[iu]k)?(?!\s*(?:" + _ROOM.replace("?P<", "?P<not_") + r"|kisi|people|persons?)\b)")
 _SIZE = re.compile(r"(?P<size>\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)\s?(?:(?P<m>m2|m\^2|sqm|sq\.? ?m|square met(?:er|re)s?|metrekare(?:lik)?)|(?P<ft>sq\.? ?ft|square f(?:oo|ee)t))(?!\w)")
 _COUNT = re.compile(rf"(?:{_N}\s)?(?:{_ROOM})(?!\w)")
+_HALF = re.compile(r"(?P<n>\d)[.,]5\s(?:bath ?rooms?|baths?)(?!\w)")  # "2.5 baths": two bathrooms and a toilet
 _NONE = re.compile(rf"(?:no|without(?: an?)?)\s(?:{_ROOM})(?!\w)")
 _COUPLE = re.compile(r"(?:(?:a|one|bir)\s)?(?:couple|cift)(?!\w)")
 _GROSS = re.compile(r"(?:brut|gross)(?!\w)")
@@ -70,6 +71,9 @@ def by_rule(text: str) -> tuple[dict, list[str]]:
                 answer |= {"size": size, "size_unit": "sqft" if m["ft"] else "m2"}
         elif m := _NONE.match(low, at):
             answer[next(f for f in _ROOMS if m[f])] = 0
+        elif m := _HALF.match(low, at):
+            answer["bathrooms"] = (answer["bathrooms"] or 0) + int(m["n"]) + 1
+            answer["notes"].append("A half bathroom is a toilet.")
         elif m := _COUPLE.match(low, at):
             answer["adults"] = (answer["adults"] or 0) + 2
         elif m := _COUNT.match(low, at):

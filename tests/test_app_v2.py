@@ -247,6 +247,8 @@ def test_enter_in_the_description_draws_the_plans(monkeypatch):
     assert area == 50 and "so I took 50 m²" in heard["value"]
     *_, heard, understood = calls["fill_in"]("two bedrooms", app_v2.BY_BUILDING)
     assert understood and "comes from your building" in heard["value"] and "m²" not in heard["value"]
+    *_, heard, understood = calls["fill_in"]("two bedrooms for four people, 80 m2", app_v2.BY_AREA)  # doubtful: the form is filled in, but nothing is drawn yet
+    assert not understood and "Please check the form" in heard["value"] and heard["elem_classes"] == "doubt"
     calls["go_on"](True)
     with pytest.raises(app_v2.gr.Error):
         calls["go_on"](False)

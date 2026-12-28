@@ -17,6 +17,7 @@ import argparse
 import json
 import time
 
+from src.v2.short import plain
 from src.v2.words import CHOICES, FIELDS, MODELS, SQUARE_FOOT, WordsError, read, understood
 
 DEV = [  # used while writing the instructions
@@ -101,13 +102,13 @@ LONG = [  # longer ones; the last part is what can't be drawn and has to be name
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", choices=("dev", "check", "short"), required=True)
+    ap.add_argument("--set", choices=("dev", "check", "short", "long"), required=True)
     ap.add_argument("--model", default=MODELS[0], help="none: only what is read by rule, as on a page without a language model")
     a = ap.parse_args()
-    fields = right = whole = silent = 0
+    fields = right = whole = silent = drawn_wrong = held = named = wishes = 0
     took = []
-    rows = {"dev": DEV, "check": CHECK, "short": SHORT}[a.set]
-    for text, want, area in rows:
+    rows = {"dev": DEV, "check": CHECK, "short": SHORT, "long": LONG}[a.set]
+    for text, want, area, *unknown in rows:
         t = time.monotonic()
         try:
             got = understood(read(text, None if a.model == "none" else a.model), text, lambda w: (1000, 1000), (0, 1000))  # 1000 = "no size given"
@@ -115,11 +116,16 @@ if __name__ == "__main__":
             got = {"wish": dict.fromkeys(FIELDS.values()), "area": -1, "notes": [f"I did not understand: {e}"]}
         took.append(time.monotonic() - t)
         wrong = [f"{k}: {got['wish'][k]} not {w}" for k in FIELDS.values() for w in (want.get(k, CHOICES[k][0]),) if w is not None and got["wish"][k] != w]
-        if abs(got["area"] - (area or 1000)) > 1:
+        if not (area[0] <= got["area"] <= area[1] if isinstance(area, tuple) else abs(got["area"] - (area or 1000)) <= 1):
             wrong.append(f"area: {got['area']:.0f} not {area}")
         told = any("did not understand" in n or "not sure" in n for n in got["notes"])
         silent += bool(wrong) and not told
+        ask_first = bool(got.get("check"))
+        drawn_wrong, held = drawn_wrong + (bool(wrong) and not ask_first and got["area"] != -1), held + (not wrong and ask_first)
+        missed = [w for w in (unknown[0] if unknown else ()) if plain(w) not in plain(" ".join(got["notes"]))]
+        named, wishes = named + len(unknown[0] if unknown else ()) - len(missed), wishes + len(unknown[0] if unknown else ())
         n = len(FIELDS) + 1
         fields, right, whole = fields + n, right + n - len(wrong), whole + (not wrong)
-        print("ok   " if not wrong else "WRONG", text[:80], "|", "; ".join(wrong), "|", " ".join(n for n in got["notes"] if "No size given" not in n))
+        print("ok   " if not wrong else "WRONG", text[:80], "|", "; ".join(wrong), "|", " ".join(n for n in got["notes"] if "No size given" not in n), "| ASKS FIRST: " + "; ".join(got["check"]) if ask_first else "", f"| NOT NAMED: {missed}" if missed else "")
+    print(f"wrong and drawn all the same: {drawn_wrong}; right but held back to check: {held}; wishes that can't be drawn and are named: {named} of {wishes}")
     print(f"{a.model}: {whole} of {len(rows)} descriptions completely right, {right} of {fields} fields, {silent} wrong without a warning; {sum(took) / len(took):.1f} s each, longest {max(took):.1f} s")

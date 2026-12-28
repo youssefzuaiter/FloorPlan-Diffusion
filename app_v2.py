@@ -307,13 +307,15 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
         def fill_in(text, how_big):
             """The form from a description. A building that is being drawn keeps its size."""
             if not (text or "").strip():
-                return gr.skip(), gr.skip(), gr.skip(), gr.update(value="Type a description first, for example: two bedrooms, 75 m².", visible=True), False
+                return gr.skip(), gr.skip(), gr.skip(), gr.update(value="Type a description first, for example: two bedrooms, 75 m².", visible=True, elem_classes=[]), False
             try:
                 found = words.understood(words.read(text.strip()[:600], language_model), text, planner.usual_area, planner.area_range, how_big == BY_BUILDING)
             except words.WordsError as e:
-                return gr.skip(), gr.skip(), gr.skip(), gr.update(value=str(e), visible=True), False
+                return gr.skip(), gr.skip(), gr.skip(), gr.update(value=str(e), visible=True, elem_classes="doubt"), False
+            check = found["check"]
+            then = f"\n\n**Please check the form, then click Draw plans:** {'; '.join(check[:4])}." if check else " To change something, correct the form and click Draw plans."
             return (found["area"] if how_big == BY_AREA else gr.skip(), BY_ROOM, found["wish"],
-                    gr.update(value=f"I understood: {words.in_words(found)} To change something, correct the form and click Draw plans.", visible=True), True)
+                    gr.update(value=f"I understood: {words.in_words(found)}{then}", visible=True, elem_classes="doubt" if check or found["ignored"] else []), not check)
 
         def go_on(understood):
             if not understood:  # the reason is on the page already; this only ends the chain before anything is drawn

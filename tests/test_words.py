@@ -137,6 +137,41 @@ def test_words_it_does_not_know_go_to_the_language_model_or_are_named_on_the_pag
 
 
 def test_a_room_without_a_clear_number_is_not_guessed():
-    assert "“closets”" in by_rule("2 bedrooms and lots of closets")["notes"][-1]
+    assert "“closets”" in " ".join(by_rule("2 bedrooms and lots of closets")["check"])
     with pytest.raises(words.WordsError, match="no rooms, people or size"):
         by_rule("what is the weather like tomorrow")
+
+
+def test_a_plain_description_is_drawn_without_asking():
+    for text in ("3+1, 110 m²", "2 bedrooms, 2 bathrooms, 80 m2", "home for a couple with two kids, 95 sqm", "2 bedrooms with a view, 75 m2"):
+        assert by_rule(text)["check"] == [], text
+    assert by_rule("2 bedrooms with a view, 75 m2")["ignored"] and not by_rule("2 bedrooms, 75 m2")["ignored"]
+
+
+@pytest.mark.parametrize("text, said, why", (
+    ("two bedrooms for us and my mother, 80 m2, cosy", {"bedrooms": 2, "bathrooms": 2, "size": 80}, "you did not mention bathrooms"),  # made up
+    ("two bedrooms and 2 baths near the sea, 80 m2", {"bedrooms": 2, "bathrooms": 1, "size": 80}, "how many bathrooms"),  # not what is written
+    ("a house by the sea with two bedrooms and a garage, 80 m2", {"bedrooms": 2, "size": 80}, "how many garages"),  # left out
+    ("four bedrooms, one of them is my study, 120 m2", {"bedrooms": 4, "offices": 1, "size": 120}, "easily misread"),
+    ("between 90 and 110 m2, two bedrooms, sunny", {"bedrooms": 2, "size": 110}, "the number 90"),
+    ("Дом с двумя спальнями и большим садом, 85", {"bedrooms": 2, "size": 85}, "this language"),
+    ("sunny home with two bedrooms, 75 m2", {"bedrooms": 2, "size": 70}, "size"),
+    ("sunny home with two bedrooms, 75 m2", {"bedrooms": 2}, "size"),  # left out
+))
+def test_doubtful_answers_of_the_language_model_are_shown_first(monkeypatch, text, said, why):
+    monkeypatch.setattr(words, "ask", lambda *_: EMPTY | said)
+    got = words.understood(words.read(text, "some model"), text, usual, (30, 190))
+    assert any(why in c for c in got["check"]), got["check"]
+
+
+def test_every_word_without_effect_is_named(monkeypatch):
+    monkeypatch.setattr(words, "ask", lambda *_: EMPTY | {"bedrooms": 2, "size": 75, "other": ["balcony"]})
+    text = "I would like two bedrooms, an open plan kitchen, a balcony and high ceilings, 75 m2"
+    got = words.understood(words.read(text, "some model"), text, usual, (30, 190))
+    assert got["check"] == [] and got["ignored"]
+    assert "Not possible here: balcony." in got["notes"] and "I did not understand: “open plan”, “high ceilings”." in got["notes"]
+
+
+def test_a_half_bathroom_is_a_toilet():
+    got = by_rule("3 beds, 2.5 baths, 110 m2")
+    assert got["wish"]["bath"] == 3 and got["check"] == []

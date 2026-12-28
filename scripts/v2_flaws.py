@@ -41,12 +41,15 @@ if __name__ == "__main__":
         for i, (area, wish) in enumerate(wishes(a.n, a.seed)):
             if a.garage and not wish["garage"]:
                 area, wish = area + 19.0, wish | {"garage": 1}  # as large as the usual one
+            if (a.out / f"{i:03d}.pickle").exists():  # drawn before a break: every request has its own seed, so nothing changes
+                continue
             lists.rng = np.random.default_rng(a.seed + i)
             programs, drawn, start = [], [], time.monotonic()
             for t in range(0, a.tries, AHEAD):  # exactly as `several` in src/v2/request.py does it
                 programs += (some := [lists.sample(area, wish) for _ in range(AHEAD)])
                 drawn += generate(model, some, seed=a.seed + i + 1000 * t, device=device)
-            (a.out / f"{i:03d}.pickle").write_bytes(pickle.dumps({"area": area, "wish": wish, "draw_s": time.monotonic() - start, "programs": programs, "drawn": drawn}))
+            (a.out / "part").write_bytes(pickle.dumps({"area": area, "wish": wish, "draw_s": time.monotonic() - start, "programs": programs, "drawn": drawn}))
+            (a.out / "part").rename(a.out / f"{i:03d}.pickle")
     else:
         from src.v2.request import finish
 

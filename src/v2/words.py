@@ -10,6 +10,7 @@ import re
 import unicodedata
 import urllib.request
 
+from src.v2 import doubt
 from src.v2.sample import ChosenRoomsSampler
 from src.v2.short import by_rule, notation
 
@@ -80,12 +81,15 @@ def ask(text: str, model: str) -> dict:
 
 
 def read(text: str, model: str | None) -> dict:
-    """What the text asks for. By rule when every word is known, otherwise by the language model; without one, the words left over are named."""
+    """What the text asks for. By rule when every word is known, otherwise by the language model; without one, the words left over are named.
+    "unused": the words that had no effect; "check": why a person should look at the form before anything is drawn."""
     answer, left = by_rule(text)
     if left and model is not None:
-        return ask(text, model) | (notation(text) or {})
+        got = ask(text, model) | (notation(text) or {})
+        return got | {"unused": doubt.unused(text, left, got.get("other") or ()), "check": doubt.reasons(text, got, answer, left, True)}
     if left:
-        answer["notes"].append(f"I did not understand: {', '.join(f'“{w}”' for w in dict.fromkeys(left))}.")
+        answer["unused"] = doubt.unused(text, left)
+        answer["check"] = doubt.reasons(text, answer, answer, left, False)
     return answer
 
 
@@ -97,7 +101,8 @@ def _has_number(text: str, value: float) -> bool:
 
 
 def understood(answer: dict, text: str, usual_area, area_range: tuple[float, float], own_building: bool = False) -> dict:
-    """The model's answer -> {"wish": rooms, "area": m², "notes": what the person should know}. `usual_area(wish)` = (low, high).
+    """The model's answer -> {"wish": rooms, "area": m², "notes": what the person should know, "check": why they should look at the form first,
+    "ignored": was something asked for that can't be drawn?}. `usual_area(wish)` = (low, high).
     `own_building`: the home fills a building that was drawn or uploaded, so "area" is None, whatever size the text says."""
     notes, wish = [], {}
     whole = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None
@@ -138,8 +143,13 @@ def understood(answer: dict, text: str, usual_area, area_range: tuple[float, flo
     other = [str(o).strip() for o in answer.get("other") or [] if str(o).strip() and not any(k in str(o).lower() for k in KNOWN)][:5]
     if other:
         notes.append(f"Not possible here: {', '.join(other)}.")
+    words = answer.get("unused") or []
+    if words:
+        notes.append(f"I did not understand: {', '.join(f'“{w}”' for w in words[:8])}{' and more' * (len(words) > 8)}.")
     notes += answer.get("notes") or []
-    return {"wish": wish, "area": None if area is None else float(round(min(max(area, area_range[0]), area_range[1]))), "notes": notes}
+    check = [*(answer.get("check") or []), *([doubt.SIZE] if size is None and why != "No size given" else [])]
+    check = [c for c in dict.fromkeys(check) if not (own_building and c == doubt.SIZE)]
+    return {"check": check, "ignored": bool(other or words), "wish": wish, "area": None if area is None else float(round(min(max(area, area_range[0]), area_range[1]))), "notes": notes}
 
 
 def in_words(found: dict) -> str:

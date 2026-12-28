@@ -62,6 +62,8 @@ CSS = f"""
 #told textarea::placeholder, #told input::placeholder {{ color: #5b6d64; opacity: 1; }}
 #words button {{ min-width: 168px; }}
 #heard, #heard p {{ color: var(--ink); margin: 0; }}
+#heard.doubt {{ background: #fff6d6; border-left: 4px solid #d9a300; padding: 10px 14px; border-radius: 4px; }}
+#heard.doubt p + p {{ margin-top: 6px; }}
 
 /* heading */
 .top {{ display: flex; align-items: center; gap: 16px; color: var(--ink); }}
