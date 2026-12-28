@@ -4,7 +4,10 @@ Usage: PYTHONPATH=. python scripts/v2_words_eval.py --set dev|check [--model qwe
 Rooms not named in the expected answer are not said in the text, so the form must keep its lowest number. area None = not said.
 
 Target, written on 26 December 2026 before any model read a sentence: with `--set check`, run once, at least 16 of the 20 descriptions
-completely right and at least 90 % of the fields. If it is missed, the app does not offer the text box."""
+completely right and at least 90 % of the fields. If it is missed, the app does not offer the text box.
+
+Target for `--set short`, written on 28 December 2026 before the code: run once without any language model (as on a public page), at least 17 of
+the 20 completely right, and at most 1 wrong without a word about it on the page. With the language model for what the rules can't read, at least 18."""
 
 import argparse
 import json
@@ -45,6 +48,28 @@ CHECK = [  # only read once the instructions were finished
     ("one bedroom, 50 m2, balcony", {"bedroom": 1}, 50),
     ("A home where I can work: 2 offices, 1 bedroom, storage for bikes, 88 m2", {"bedroom": 3, "storage": 1}, 88),
     ("Petit appartement, une chambre, une salle de bain, 48 m2", {"bedroom": 1, "bath": 1}, 48),
+]
+SHORT = [  # what people type into a public page; written on 28 December 2026, before there was any code that reads "3+1"
+    ("3+1, 110 m²", {"bedroom": 3}, 110),  # Turkish: 3 bedrooms and a living room
+    ("2+1", {"bedroom": 2}, None),
+    ("1+1, 55 m²", {"bedroom": 1}, 55),
+    ("2+1 daire 85 m2 1 banyo", {"bedroom": 2, "bath": 1}, 85),
+    ("3 + 1 120 metrekare, 2 banyo", {"bedroom": 3, "bath": 2}, 120),
+    ("4+1 dubleks 180 m² garajlı", {"bedroom": 4, "garage": 1}, 180),
+    ("1+0 stüdyo 35 m2", {"bedroom": None}, 35),
+    ("2 bed 1 bath 70 m2", {"bedroom": 2, "bath": 1}, 70),
+    ("2 bedrooms, 75 m²", {"bedroom": 2}, 75),
+    ("80 m2 flat with 2 bedrooms, a dining room and a closet", {"bedroom": 2, "dining": 1, "closet": 1}, 80),
+    ("three bedroom house, 120 square meters, two bathrooms, garage", {"bedroom": 3, "bath": 2, "garage": 1}, 120),
+    ("home for a couple with two kids, 95 sqm", {"bedroom": 3}, 95),
+    ("1 bedroom apartment 50m2", {"bedroom": 1}, 50),
+    ("900 sq ft, 2 bedrooms, 2 baths", {"bedroom": 2, "bath": 2}, 900 * SQUARE_FOOT),
+    ("90 m2, 2 yatak odası, 1 banyo, kiler", {"bedroom": 2, "bath": 1, "storage": 1}, 90),
+    ("3+1 130 m² brüt, ebeveyn banyolu", {"bedroom": 3, "bath": None}, 130),
+    ("5 bedrooms, 3 bathrooms, office, 190 m2", {"bedroom": 5, "bath": 3}, 190),
+    ("a small cosy place for two, about 45 m2", {"bedroom": 1}, 45),
+    ("house without garage, 4 bedrooms, 2 bathrooms, laundry room, 150 m2", {"bedroom": 4, "bath": 2, "utility": 1}, 150),
+    ("3+1 daire, 2 banyo, giyinme odası, 140 m2", {"bedroom": 3, "bath": 2, "closet": 1}, 140),
 ]
 
 if __name__ == "__main__":
