@@ -7,7 +7,11 @@ Target, written on 26 December 2026 before any model read a sentence: with `--se
 completely right and at least 90 % of the fields. If it is missed, the app does not offer the text box.
 
 Target for `--set short`, written on 28 December 2026 before the code: run once without any language model (as on a public page), at least 17 of
-the 20 completely right, and at most 1 wrong without a word about it on the page. With the language model for what the rules can't read, at least 18."""
+the 20 completely right, and at most 1 wrong without a word about it on the page. With the language model for what the rules can't read, at least 18.
+
+Target for `--set long`, written on 29 December 2026 before the code that finds doubtful answers, and before any model read the sentences. Run once with
+the language model: at most 1 of the 20 is wrong and drawn all the same (instead of asking the person to check first), at least 12 of the 14 wishes
+that can't be drawn are named on the page, and at most 6 descriptions that were read correctly are held back for nothing."""
 
 import argparse
 import json
@@ -70,6 +74,29 @@ SHORT = [  # what people type into a public page; written on 28 December 2026, b
     ("a small cosy place for two, about 45 m2", {"bedroom": 1}, 45),
     ("house without garage, 4 bedrooms, 2 bathrooms, laundry room, 150 m2", {"bedroom": 4, "bath": 2, "utility": 1}, 150),
     ("3+1 daire, 2 banyo, giyinme odası, 140 m2", {"bedroom": 3, "bath": 2, "closet": 1}, 140),
+]
+LONG = [  # longer ones; the last part is what can't be drawn and has to be named on the page. An area as (low, high): anything between is right
+    ("We are a family of five with three teenagers who each need a bedroom. Two bathrooms, a laundry room and a double garage would be great, around 160 m2.",
+     {"bedroom": 4, "bath": 2, "utility": 1, "garage": 1}, 160, ()),
+    ("Looking for an apartment of roughly 95 square metres with an open kitchen, three bedrooms and a balcony facing south.", {"bedroom": 3}, 95, ("open", "balcony", "south")),
+    ("My partner and I both work from home, so we need two separate offices next to our bedroom. One bathroom is enough. 85 m²", {"bedroom": 3, "bath": 1}, 85, ("next",)),
+    ("A two storey house with four bedrooms upstairs and a guest toilet downstairs, 150 m2, plus a bathroom upstairs", {"bedroom": 4, "bath": 2}, 150, ("upstairs",)),
+    ("I want to rent out one room to a student, so two bedrooms, each with its own bathroom, and a shared kitchen. 78 sqm", {"bedroom": 2, "bath": 2}, 78, ()),
+    ("Small cottage by the lake for weekends, sauna, fireplace, one bedroom, 45 m2", {"bedroom": 1}, 45, ("sauna", "fireplace")),
+    ("Wheelchair friendly flat for an elderly woman with a carer who stays overnight, 70 m2, one large bathroom", {"bedroom": 2, "bath": 1}, 70, ("wheelchair",)),
+    ("Dört kişilik bir aile için üç yatak odalı, iki banyolu, kilerli ve balkonlu bir ev arıyoruz, 125 m2", {"bedroom": 3, "bath": 2, "storage": 1}, 125, ("balkon",)),
+    ("Ebeveyn banyosu ve giyinme odası olan 3+1 bir daire, toplam 2 banyo, 135 metrekare", {"bedroom": 3, "bath": 2, "closet": 1}, 135, ()),
+    ("Maison de plain-pied avec trois chambres, deux salles de bain, un garage et une buanderie, 130 m2", {"bedroom": 3, "bath": 2, "garage": 1, "utility": 1}, 130, ()),
+    ("Between 100 and 110 m2, 3 bedrooms, 1 bathroom and a separate WC, lots of storage", {"bedroom": 3, "bath": 2, "storage": None}, (100, 110), ()),
+    ("No more than 60 m2 please, it is for one person, with a proper dining room and a walk-in closet", {"bedroom": 1, "dining": 1, "closet": 1}, 60, ()),
+    ("We have twins who share a room and a baby on the way, 3 bedrooms, 2 baths, 110 m2", {"bedroom": 3, "bath": 2}, 110, ()),
+    ("House for my parents and my grandmother, everyone on the ground floor, two bathrooms with walk-in showers, 105 m2", {"bedroom": 2, "bath": 2}, 105, ()),
+    ("1200 square feet, open plan living and dining area, 3 beds, 2.5 baths", {"bedroom": 3, "bath": 3, "dining": None}, 1200 * SQUARE_FOOT, ("open plan",)),
+    ("a loft without any walls except around the bathroom, 55 m2", {"bedroom": None, "bath": 1}, 55, ("walls",)),
+    ("Four bedrooms, but one of them will be my study. Two bathrooms. 120 m2.", {"bedroom": 4, "bath": 2}, 120, ()),
+    ("a 90 m2 home with high ceilings, big windows and a view of the garden, 2 bedrooms, storage for skis", {"bedroom": 2, "storage": 1}, 90, ("ceilings", "windows", "garden")),
+    ("Ich suche ein Haus mit Keller, vier Schlafzimmern, zwei Bädern und einer Garage, etwa 145 Quadratmeter", {"bedroom": 4, "bath": 2, "garage": 1, "storage": 1}, 145, ()),
+    ("guest room, office, master bedroom and two kids' rooms, 3 bathrooms, 2 closets, 175 m2", {"bedroom": 5, "bath": 3, "closet": 2}, 175, ()),
 ]
 
 if __name__ == "__main__":

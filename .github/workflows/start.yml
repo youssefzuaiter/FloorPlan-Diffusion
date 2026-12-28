@@ -1,0 +1,30 @@
+# Does the one command from the README work on a computer that has nothing for it yet?
+name: start.py
+
+on:
+  push:
+    branches: [main]
+    paths: ["**.py", "requirements-app.txt", "src/v2/weights.json", ".github/workflows/start.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python start.py --smoke-test
+        env:
+          PYTHONIOENCODING: utf-8

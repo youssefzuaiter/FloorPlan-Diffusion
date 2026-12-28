@@ -9,3 +9,7 @@ __pycache__/
 .gradio/
 /weights/
 .venv-app/
+
+# private or only for this computer
+docs/v2_report/
+.DS_Store
