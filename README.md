@@ -356,6 +356,7 @@ docs/                   Colab runbooks, diagnosis notes, leakage audit, report b
 
 ## Data and Weights
 
+- **Code:** MIT licence ([LICENSE](LICENSE)). It covers the code only, not the weights and not the data.
 - **Data:** CubiCasa5K is licensed CC BY-NC-SA 4.0 and is **not redistributed** here. `src/data/download_cubicasa.py` fetches it; the processed masks are rebuilt on first use.
 - **Weights of version 2** (120 MB together) are published as files of a release under **CC BY-NC-SA 4.0**, the licence of the data they were trained on: not for commercial use. With them come the room lists: how many rooms the training homes have, of which kind and size, without their drawings.
 - **Weights of version 1:** about 250 MB each (baseline EMA, fine-tune checkpoints) and the 124 MB FP16 ONNX export are kept on Google Drive, not in Git.
