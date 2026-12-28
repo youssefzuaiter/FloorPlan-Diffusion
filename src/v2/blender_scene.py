@@ -78,6 +78,11 @@ for d in PLAN["doors"]:
     along = (end - hinge).normalized()
     half = Vector((-along.y, along.x)) * 0.02
     solid(name, [[[list(hinge + half), list(end + half), list(end - half), list(hinge - half)]]], 0.01, HEAD - 0.02, red if d["front"] else wood, doors)
+for i, box in enumerate(PLAN["openings"], 1):
+    solid(f"Wall above opening {i}", box, HEAD, CEILING, wall, walls)
+for i, g in enumerate(PLAN["gates"], 1):
+    solid(f"Wall above garage door {i}", g["box"], HEAD, CEILING, wall, walls)
+    solid(f"Garage door {i}", g["pane"], 0.01, HEAD, material("Garage door", "#aeb4b8"), doors)
 for i, w in enumerate(PLAN["windows"], 1):
     solid(f"Wall below window {i}", w["box"], 0, SILL, wall, walls)
     solid(f"Wall above window {i}", w["box"], HEAD, CEILING, wall, walls)

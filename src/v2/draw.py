@@ -229,6 +229,11 @@ def draw_plan(plan: dict, groups: list[int], furniture: list | None = None) -> I
     _furniture(d, furniture or [], px, s, max(2, line // 3))
     for o in plan["doors"] + plan["entrances"]:
         d.polygon(px(o["box"].exterior.coords), fill="white")
+    for o in plan.get("gates", []):  # a garage door: closed, three lines
+        a, b, c, e = o["box"].bounds
+        d.polygon(px(o["box"].exterior.coords), fill="white")
+        for t in (0.25, 0.5, 0.75):
+            d.line(px([(a, b + t * (e - b)), (c, b + t * (e - b))] if c - a > e - b else [(a + t * (c - a), b), (a + t * (c - a), e)]), fill=INK, width=max(1, line // 2))
     for o in plan["windows"]:
         bx = o["box"].bounds
         d.rectangle(px([bx[:2], bx[2:]])[0] + px([bx[:2], bx[2:]])[1], fill="white", outline=WALL, width=max(1, line // 2))

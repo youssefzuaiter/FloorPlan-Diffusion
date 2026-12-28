@@ -29,7 +29,7 @@ from src.v2.furniture import ALPHA, KINDS
 from src.v2.mesh import CEILING_HEIGHT_M, FLOOR, OPENING_HEIGHT_M, SILL_M, _pane
 
 THIN = 0.002  # rounding can leave a wall of almost no width across a door opening
-LAYERS = {"WALLS": 7, "WALL FILL": 252, "DOORS": 30, "WINDOWS": 5, "ROOMS": 8, "ROOM NAMES": 3, "DIMENSIONS": 1, "FURNITURE": 9}  # AutoCAD colour numbers
+LAYERS = {"WALLS": 7, "WALL FILL": 252, "DOORS": 30, "GARAGE DOORS": 32, "WINDOWS": 5, "ROOMS": 8, "ROOM NAMES": 3, "DIMENSIONS": 1, "FURNITURE": 9}  # AutoCAD colour numbers
 CAD_PROGRAMS = ("AutoCAD", "DraftSight", "BricsCAD", "QCAD", "LibreCAD", "FreeCAD")
 
 
@@ -38,9 +38,10 @@ def plan_shapes(plan: dict, groups: list[int], furniture: list | None = None) ->
     x0, _, _, y1 = plan["outer"].bounds
     at = lambda c: (np.atleast_2d(np.asarray(c, float))[:, :2] * [1, -1] + [-x0, y1]).round(4)
     rings = lambda g: [[at(r.coords)[:-1].tolist() for r in (p.exterior, *p.interiors)] for p in getattr(g, "geoms", [g]) if p.area > 1e-6]
+    gates = [g["box"] for g in plan.get("gates", [])]
     openings = plan["doors"] + plan["entrances"]
     windows = [w["box"] for w in plan["windows"]]
-    walls = plan["outer"].difference(unary_union(plan["rooms"] + windows + [o["box"] for o in openings]))
+    walls = plan["outer"].difference(unary_union(plan["rooms"] + windows + gates + [o["box"] for o in openings]))
     walls = shapely.simplify(walls.buffer(-THIN, join_style="mitre").buffer(THIN, join_style="mitre"), 0)
     hung = hang(plan)
     doors = [{"box": rings(o["box"]), "hinge": at(h)[0].tolist(), "shut": at(s)[0].tolist(), "open": at(w)[0].tolist(), "front": "room" in o} for o, h, s, w in hung]
@@ -60,7 +61,8 @@ def plan_shapes(plan: dict, groups: list[int], furniture: list | None = None) ->
         return high, middle
 
     labels = [label(i) for i in range(len(names))]
-    return {"walls": rings(walls), "outer": rings(plan["outer"]), "doors": doors, "windows": [{"box": rings(w), "pane": rings(_pane(w))} for w in windows],
+    return {"walls": rings(walls), "outer": rings(plan["outer"]), "doors": doors, "openings": [rings(o["box"]) for o in openings if o.get("open")],
+            "gates": [{"box": rings(g), "pane": rings(_pane(g))} for g in gates], "windows": [{"box": rings(w), "pane": rings(_pane(w))} for w in windows],
             "rooms": [{"name": n, "area": round(r.area, 1), "color": FLOOR[GROUPS[g]], "shape": rings(r), "middle": at(m.coords[0])[0].tolist(), "high": round(high, 3)}
                       for n, r, g, (high, m) in zip(names, plan["rooms"], groups, labels)],
             "furniture": [{"name": i.of.name, "kind": i.kind, "back": at((i.x, i.y))[0].tolist(), "turn": round(float(np.degrees(np.arctan2(i.nx, i.ny)))) % 360,
@@ -98,6 +100,10 @@ def save_dxf(plan: dict, groups: list[int], path: Path, furniture: list | None =
     window = doc.blocks.new("WINDOW")  # one by one unit, middle of the left side at the origin
     window.add_lwpolyline([(0, -.5), (1, -.5), (1, .5), (0, .5)], close=True, dxfattribs={"layer": "0"})
     window.add_line((0, 0), (1, 0), {"layer": "0"})
+    gate = doc.blocks.new("GARAGE DOOR")  # the same, with three lines
+    gate.add_lwpolyline([(0, -.5), (1, -.5), (1, .5), (0, .5)], close=True, dxfattribs={"layer": "0"})
+    for y in (-.25, 0, .25):
+        gate.add_line((0, y), (1, y), {"layer": "0"})
 
     for part in s["walls"]:
         fill = msp.add_hatch(color=ezdxf.const.BYLAYER, dxfattribs={"layer": "WALL FILL"})
@@ -111,11 +117,11 @@ def save_dxf(plan: dict, groups: list[int], path: Path, furniture: list | None =
         side = 1 if a[0] * b[1] - a[1] * b[0] > 0 else -1
         msp.add_blockref("FRONT DOOR" if d["front"] else "DOOR", mm(hinge), {"layer": "DOORS", "xscale": size, "yscale": side * size,
                                                                                 "rotation": np.degrees(np.arctan2(a[1], a[0]))})
-    for w in s["windows"]:
+    for block, layer, w in [("WINDOW", "WINDOWS", w) for w in s["windows"]] + [("GARAGE DOOR", "GARAGE DOORS", g) for g in s["gates"]]:
         (x0, y0), (x1, y1) = np.min(w["box"][0][0], 0), np.max(w["box"][0][0], 0)
         flat = x1 - x0 > y1 - y0
-        msp.add_blockref("WINDOW", mm((x0, (y0 + y1) / 2) if flat else ((x0 + x1) / 2, y0)),
-                         {"layer": "WINDOWS", "xscale": 1000 * (x1 - x0 if flat else y1 - y0), "yscale": 1000 * (y1 - y0 if flat else x1 - x0), "rotation": 0 if flat else 90})
+        msp.add_blockref(block, mm((x0, (y0 + y1) / 2) if flat else ((x0 + x1) / 2, y0)),
+                         {"layer": layer, "xscale": 1000 * (x1 - x0 if flat else y1 - y0), "yscale": 1000 * (y1 - y0 if flat else x1 - x0), "rotation": 0 if flat else 90})
     for r in s["rooms"]:
         msp.add_lwpolyline(mm(r["shape"][0][0]), close=True, dxfattribs={"layer": "ROOMS"})
         msp.add_mtext(f"{r['name']}\n{r['area']:.1f} m²", {"layer": "ROOM NAMES", "char_height": round(1000 * r["high"]), "style": "PLAN"}

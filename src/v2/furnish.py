@@ -29,6 +29,7 @@ from src.v2.routes import small_living
 STEP, WALK, HALL_WALK = 0.1, 0.60, 0.90
 DOOR_CLEAR = 0.65     # free floor in front of a door, on both sides
 WINDOW_CLEAR = 0.35   # nothing tall stands this close in front of a window
+BEHIND_CAR = 0.40     # between a car and the garage door
 KEEP, TRY = 10, 6     # layouts kept after every piece, places tried for a piece in each of them
 FAR = 1e6
 
@@ -115,6 +116,21 @@ class Room:
                 if part.area > 0.02:
                     keep.append(part.bounds)
             self.doors.append(o["box"])
+        self.gates = []  # (middle of the opening on the inside, into the room, along the wall)
+        for o in [d for d in plan["doors"] if d.get("open") and i in d["rooms"]] + [g for g in plan.get("gates", []) if g["room"] == i]:
+            x0, y0, x1, y1 = o["box"].bounds
+            clear = DOOR_CLEAR if "rooms" in o else BEHIND_CAR
+            reach = (0, clear) if x1 - x0 > y1 - y0 else (clear, 0)
+            part = box(x0 - reach[0], y0 - reach[1], x1 + reach[0], y1 + reach[1]).intersection(self.shape)
+            if part.area > 0.02:
+                keep.append(part.bounds)
+            if "rooms" in o:
+                self.doors.append(o["box"])
+            else:
+                n = np.array([0.0, 1.0] if reach[1] else [1.0, 0.0])
+                mid = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
+                n = n if part.centroid.x * n[0] + part.centroid.y * n[1] > mid @ n else -n
+                self.gates.append((mid + n * min(x1 - x0, y1 - y0) / 2, n, n[::-1]))
         for w in plan["windows"]:
             if w["room"] == i:
                 x0, y0, x1, y1 = w["box"].bounds
@@ -237,6 +253,14 @@ def _free(*options: tuple[str, float]):
     return step
 
 
+def _parked(room: Room, layout: Layout) -> list[Layout]:
+    """A car straight behind the garage door, so that it can drive in and out."""
+    if not room.gates:
+        return []
+    many = [(at + n * (BEHIND_CAR + 0.01 + deep) + along * aside, n, -deep - abs(aside)) for at, n, along in room.gates for deep in (0.0, 0.2, 0.4, 0.6) for aside in (0.0, 0.1, -0.1, 0.2, -0.2)]
+    return _best(room.check("car", *(np.array(v) for v in zip(*many))), layout, 8.0, room.i)
+
+
 def _next_to(kind: str, value: float, anchor: str, x: float, y: float, turn: int = 1, both: bool = False):
     """A piece at a fixed place next to one that is already there (its own axes). `both`: also on the other side."""
     def step(room: Room, layout: Layout) -> list[Layout]:
@@ -350,12 +374,17 @@ PLANT = _wall(("plant", -0.4))  # only in a corner: that is worth a point
 TABLE = _free(("table for 6", 5.0), ("table for 4", 4.5), ("table for 2", 3.0))
 
 
-def recipe(room: Room, others: list[Room], table: bool = False) -> list:
-    """What belongs in a room, most important first. `table`: the home already has a dining table."""
-    kinds = [r.kind for r in others]
-    bathing = [r for r in others if r.kind == "bath" and r.name not in ("Toilet", "Sauna")]
+def role(room: Room, others: list[Room], table: bool = False) -> tuple[bool, bool, bool]:
+    """All that the pieces of a room depend on besides the room itself: does it get the dining table, is it the largest bathroom,
+    is there a utility room? `table`: the home already has a dining table."""
+    bathing = [r.area for r in others if r.kind == "bath" and r.name not in ("Toilet", "Sauna")]
+    return (not table and (room.kind != "living" or room.area >= max(r.area for r in others if r.kind == room.kind)), not bathing or room.area >= max(bathing),
+            any(r.kind == "utility" for r in others))
+
+
+def recipe(room: Room, table_here: bool, first: bool, utility: bool) -> list:
+    """What belongs in a room, most important first."""
     sit = [_wall(("sofa", 9.0), ("small sofa", 6.5)), _facing("tv", 3.0, "sofa|small sofa"), _next_to("coffee table", 2.0, "sofa|small sofa", 0, 1.3)]
-    table_here = not table and room.area >= max(r.area for r in others if r.kind == room.kind)
     extras = [_wall(("bookcase", 1.6)), _wall(("armchair", 1.2)), PLANT]
     if room.name in ("Studio", "Studio room"):
         return [BED, *sit, WARDROBE, TABLE, *extras]
@@ -370,7 +399,7 @@ def recipe(room: Room, others: list[Room], table: bool = False) -> list:
     if room.kind == "bedroom":
         return [BED, WARDROBE, _next_to("nightstand", 0.8, "double bed|single bed", 0.23, 0, both=True), *([_wall(("desk", 2.0))] if room.area > 10 else []), PLANT]
     if room.kind == "kitchen":
-        return [_kitchen, _free(*((("table for 6", 4.2), ("table for 4", 4.0)) if not table else ()), ("table for 2", 3.0))]
+        return [_kitchen, _free(*((("table for 6", 4.2), ("table for 4", 4.0)) if table_here else ()), ("table for 2", 3.0))]
     if room.kind == "dining":
         return [_free(("table for 8", 8.0), ("table for 6", 7.6), ("table for 4", 6.5), ("table for 2", 5.0)), _wall(("sideboard", 2.0)), PLANT]
     if room.name == "Toilet":
@@ -378,9 +407,8 @@ def recipe(room: Room, others: list[Room], table: bool = False) -> list:
     if room.name == "Sauna":
         return [_wall(("sauna bench", 6.0)), _wall(("sauna stove", 3.0))]
     if room.kind == "bath":
-        first = room.area >= max(r.area for r in bathing)
         return [_wall(("toilet", 8.0)), _wall(("bathtub", 6.4 if first else 5.0), ("shower", 6.0), ("small shower", 5.4)), _wall(("basin", 5.0), ("small basin", 4.0)),
-                *([_wall(("washer", 1.6))] if first and "utility" not in kinds else [])]
+                *([_wall(("washer", 1.6))] if first and not utility else [])]
     if room.kind == "closet":
         return [_row("clothes rail", 1.0), _row("shelves", 0.6)]
     if room.kind == "storage":
@@ -388,15 +416,15 @@ def recipe(room: Room, others: list[Room], table: bool = False) -> list:
     if room.kind == "utility":
         return [_wall(("washer", 4.0)), _wall(("sink", 2.0)), _row("counter", 0.5), _row("shelves", 0.4)]
     if room.kind == "garage":
-        return [_free(("car", 8.0)), _row("shelves", 0.5)]
+        return [_parked, _row("shelves", 0.5)]
     if room.kind == "entry":
         return [_wall(("shoe cabinet", 2.0))]
     return []
 
 
-def furnish_room(room: Room, others: list[Room], table: bool = False) -> tuple:
+def furnish_room(room: Room, *what: bool) -> tuple:
     layouts = [Layout(0.0, (), np.zeros((0, 4)), np.zeros((0, 4)))]
-    for step in recipe(room, others, table):
+    for step in recipe(room, *what):
         more = sorted([new for old in layouts for new in step(room, old)] + layouts, key=lambda o: -o.score)
         layouts, seen = [], set()
         for new in more:
@@ -417,25 +445,30 @@ NEEDS_NAME = {"Toilet": [("toilet", "a toilet")], "Sauna": [("sauna bench", "a b
               "Studio": [("double bed|single bed", "a bed")], "Studio room": [("double bed|single bed", "a bed")]}
 
 
-def furnish(plan: dict, groups: list[int]) -> dict:
+def furnish(plan: dict, groups: list[int], known: dict | None = None) -> dict:
     """{"items": the pieces, "missing": {room: what has no place there}, "hung": which way each door opens,
-    "doors_hit": how many pairs of doors still hit each other, "small_living": is a bedroom larger than the living room?}. The plan itself is not changed.
+    "doors_hit": how many pairs of doors still hit each other, "small_living": is a bedroom larger than the living room?,
+    "dark_kitchen": is there a kitchen without daylight?, "shower_behind": is every shower behind a bedroom?}. The plan itself is not changed.
 
     A door is turned when a room gets something it can't do without that way, as in a small bathroom whose door opens into the hall.
+    `known` remembers furnished rooms: given to several plans that share most of their rooms, it saves time and changes nothing.
     "names": a second bathroom without space for a shower is a toilet, as most second bathrooms in real homes are."""
-    names, doors, known = plan.get("names") or room_names(groups, plan), Doors(plan), {}
+    names, doors, known = plan.get("names") or room_names(groups, plan), Doors(plan), {} if known is None else known
 
     def all_rooms(way: tuple) -> tuple[list, dict]:
         rooms = [Room(i, plan, groups, names, doors.swings(way)) for i in range(len(plan["rooms"]))]
         items, missing = [], {}
         for room in sorted(rooms, key=lambda r: ("dining", "kitchen").index(r.kind) if r.kind in ("dining", "kitchen") else 2):
             table = any(i.kind in ("table for 4", "table for 6", "table for 8") for i in items)
-            key = room.i, table, tuple(k for k, d in zip(way, doors.doors) if room.i in (*d.get("rooms", ()), d.get("room")))
+            what = role(room, rooms, table)
+            key = room.i, room.name, room.kind, what, room.shape.wkb, room.keep.tobytes(), room.windows.tobytes(), tuple(d.bounds for d in room.doors), len(room.gates)
             if key not in known:
-                known[key] = furnish_room(room, rooms, table=table)
+                known[key] = furnish_room(room, *what)
             items += known[key]
             have = {i.kind for i in known[key]}
             gone = [what for some, what in NEEDS_NAME.get(room.name, NEEDS.get(room.kind, [])) if not have & set(some.split("|"))]
+            if room.kind == "garage" and not room.gates:
+                gone = ["a garage door"]
             if gone:
                 missing[room.i] = gone
         return items, missing
@@ -450,19 +483,32 @@ def furnish(plan: dict, groups: list[int]) -> dict:
     baths, washed = [i for i, g in enumerate(groups) if GROUPS[g] == "bath"], {i.room for i in items if i.kind in ("bathtub", "shower", "small shower")}
     if washed and (small := [i for i in baths if missing.get(i) == ["a shower"]]):
         names = numbered([TOILET if i in small else n for i, n in enumerate(names)])
-        known.clear()
         items, missing = all_rooms(doors.best)
     elif baths and not washed:  # a home without any shower
         i = max(baths, key=lambda i: plan["rooms"][i].area)
         missing[i] = [w for w in missing.get(i, []) if w != "a shower"] + ["a shower"]
     return {"items": items, "missing": missing, "names": names, "hung": doors.best, "doors_hit": doors.hits(doors.best),
-            "small_living": small_living([GROUPS[g] for g in groups], [r.area for r in plan["rooms"]])}
+            "small_living": small_living([GROUPS[g] for g in groups], [r.area for r in plan["rooms"]]), "dark_kitchen": dark_kitchen(plan, groups),
+            "shower_behind": shower_behind(plan, groups, {i.room for i in items if i.kind in ("bathtub", "shower", "small shower")})}
+
+
+def dark_kitchen(plan: dict, groups: list[int]) -> bool:
+    """Is there a kitchen without a window that is not open to a room with one either?"""
+    light = {w["room"] for w in plan["windows"]} | {i for d in plan["doors"] if d.get("open") for i in d["rooms"]}
+    return any(GROUPS[g] == "kitchen" and i not in light for i, g in enumerate(groups))
+
+
+def shower_behind(plan: dict, groups: list[int], showers: set[int]) -> bool:
+    """In a home with several bedrooms: do you have to walk through one of them to every shower? (None of 80 validation homes.)"""
+    kind = [GROUPS[g] for g in groups]
+    next_to = lambda i: [j for d in plan["doors"] if i in d["rooms"] for j in d["rooms"] if j != i]
+    return kind.count("bedroom") > 1 and bool(showers) and all(next_to(i) and all(kind[j] == "bedroom" for j in next_to(i)) for i in showers)
 
 
 def faults(furniture: dict) -> int:
-    """How much is wrong with a plan that passed every check: pieces without a place, doors that hit each other, and a living room
-    that is smaller than a bedroom."""
-    return sum(map(len, furniture["missing"].values())) + furniture["doors_hit"] + furniture["small_living"]
+    """How much is wrong with a plan that passed every check: pieces without a place, doors that hit each other, a living room
+    that is smaller than a bedroom, a kitchen without daylight, and showers that are all behind a bedroom."""
+    return furniture["shower_behind"] + sum(map(len, furniture["missing"].values())) + furniture["doors_hit"] + furniture["small_living"] + furniture["dark_kitchen"]
 
 
 SAY = ("double bed", "single bed", "wardrobe 180", "wardrobe 120", "wardrobe 60", "desk", "sofa", "small sofa", "table for 8", "table for 6", "table for 4", "table for 2",

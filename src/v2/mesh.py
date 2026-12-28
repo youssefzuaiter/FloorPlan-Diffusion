@@ -81,16 +81,18 @@ def build_scene(plan: dict, groups: list[int], height: float = CEILING_HEIGHT_M,
     x0, y0, x1, y1 = plan["outer"].bounds
     move = lambda g: shapely.affinity.translate(g, -(x0 + x1) / 2, -(y0 + y1) / 2)
     doors = [move(o["box"]) for o in plan["doors"] + plan["entrances"]]
+    gates = [move(o["box"]) for o in plan.get("gates", [])]
     windows = [move(o["box"]) for o in plan["windows"]]
     rooms = [move(r) for r in plan["rooms"]]
     outer = move(plan["outer"])
-    walls = outer.difference(unary_union(rooms + doors + windows))
+    walls = outer.difference(unary_union(rooms + doors + gates + windows))
     top = height - CAP_M
-    parts = {"walls": _solid([(walls, 0, top)] + [(b, OPENING_HEIGHT_M, top) for b in doors + windows]
+    parts = {"walls": _solid([(walls, 0, top)] + [(b, OPENING_HEIGHT_M, top) for b in doors + gates + windows]
                              + [(b, 0, SILL_M) for b in windows], "#e6edd9"),  # a little green: the light in the app's viewer is pink
              "wall_tops": _solid([(outer.difference(unary_union(rooms)), top, height)], "#20302b"),  # reads like the 2D plan
              "slab": _solid([(outer, -SLAB_M, 0)], "#c9c4bb"),
-             "glass": _solid([(_pane(w), SILL_M, OPENING_HEIGHT_M) for w in windows], "#9fd0ee", 0.45)}
+             "glass": _solid([(_pane(w), SILL_M, OPENING_HEIGHT_M) for w in windows], "#9fd0ee", 0.45),
+             "garage_doors": _solid([(_pane(g), 0, OPENING_HEIGHT_M) for g in gates], "#aeb4b8")}
     for k, (r, g) in enumerate(zip(rooms, groups)):
         parts[f"floor_{k}_{GROUPS[g]}"] = _solid([(r, 0, FLOOR_M)], FLOOR[GROUPS[g]])
     parts |= _pieces(furniture or [], -(x0 + x1) / 2, -(y0 + y1) / 2)

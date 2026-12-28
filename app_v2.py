@@ -29,6 +29,7 @@ import torch
 from shapely.geometry import Polygon
 
 from src.v2 import page, saved, weights, words
+from src.v2.adjust import improve
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import draw_plan, frame, room_names
@@ -36,7 +37,7 @@ from src.v2.export import blender_program, cad_program, open_with, save_blend, s
 from src.v2.furnish import faults, furnish, in_words
 from src.v2.mesh import save_glb
 from src.v2.outline import OutlineError, drawn_outline, read_outline, ring
-from src.v2.request import MAX_TRIES, ROOMS_SHARE, around, inside_of, several
+from src.v2.request import LONGER, ROOMS_SHARE, around, inside_of, several
 from src.v2.routes import HALL_ROOMS
 from src.v2.sample import ChosenRoomsSampler, RoomProgramSampler, load_model
 from src.v2.sheet import save_pdf
@@ -82,12 +83,12 @@ class Planner:
         """`rooms` is a number, or the rooms to include, such as {"bedroom": 2, "bath": 1}. `outer` is a building to fill."""
         lists = self.chosen if isinstance(rooms, dict) else self.lists
         lists.rng = np.random.default_rng(seed)  # same seed, same plans
-        return several(self.model if outer is None else self.filler, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer, faults=look)
+        return several(self.model if outer is None else self.filler, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer, faults=look, repair=improve)
 
     def redraw(self, done: dict, keep: list[int], seed: int, on_try=None, want: int = WANT - 1) -> list[dict]:
         """New plans in which the rooms `keep` of a finished plan stay as they are, and the outside of the building."""
         program, outer = around(done, keep)
-        return several(self.keeper, None, None, None, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer, program=program, faults=look)
+        return several(self.keeper, None, None, None, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer, program=program, faults=look, repair=improve)
 
     def usual_area(self, rooms) -> tuple[int, int] | None:
         return self.chosen.usual_area(rooms) if isinstance(rooms, dict) else self.usual.get(rooms)
@@ -96,24 +97,29 @@ class Planner:
 def quality(furniture: dict) -> list[tuple[str, str]]:
     """What a plan that passed every check can still have wrong. "look at" gets no tick on the page."""
     poor, hit = len(furniture["missing"]), furniture["doors_hit"]
-    return [("Rooms without space for what they need", f"{poor}: look at the red notes" if poor else "none"), ("Doors that hit each other", f"{hit}: look at the doors" if hit else "none"),
+    dark = [("Kitchen with a window, or open to a room with one", "no: look at the kitchen")] if furniture["dark_kitchen"] else []
+    dark += [("A shower without walking through a bedroom", "no: look at the bathrooms")] if furniture["shower_behind"] else []
+    return [*dark, ("Rooms without space for what they need", f"{poor}: look at the red notes" if poor else "none"), ("Doors that hit each other", f"{hit}: look at the doors" if hit else "none"),
             ("Living room larger than every bedroom", "no: look at the sizes" if furniture["small_living"] else "yes")]
 
 
 def checks(result: dict) -> list[tuple[str, str]]:
     """What was checked, and what came out."""
     plan, n = result["plan"], result["rooms"]
-    doors, windows, outside = len(plan["doors"]), len(plan["windows"]), len(plan["entrances"])
+    doors, windows, outside, gates = len(plan["doors"]), len(plan["windows"]), len(plan["entrances"]), len(plan.get("gates", []))
+    broken, names = result.get("broken", {}), plan.get("names") or room_names(result["groups"], plan)
+    rule = lambda key, good: "no: look at " + ", ".join(names[i].lower() for i in broken[key]) if key in broken else good
     return [*(quality(result["furniture"]) if "furniture" in result else []), *([("The rooms you kept", f"{result['kept']}, unchanged")] if result.get("kept") else []),
             ("Number of rooms", f"{sum(r is not None for r in plan['rooms'])} of {n}"),
             ("Building outline", "exactly your drawing") if result.get("outer") else
             ("Inside area, without walls", f"{plan['area_m2']:.1f} of {result['area']:.0f} m²"),
-            ("Every room can be reached", f"{doors} inside door{'s' * (doors != 1)}, {outside} outside"),
-            *([("Front door, living room, every bedroom and a bathroom open from a hall", "yes")] if n >= HALL_ROOMS else []),
+            ("Every room can be reached", f"{doors} inside door{'s' * (doors != 1)}, {outside} outside" + (", 1 garage door" if gates == 1 else "")),
+            *([("Front door, living room, every bedroom and a bathroom open from a hall", rule("hall", "yes"))] if n >= HALL_ROOMS else []),
             *([("Halls, share of the home", f"{100 * plan['halls']:.0f} %" + (", more than usual" if plan["wide_hall"] else ""))] if n >= HALL_ROOMS else []),
-            ("No main room behind a bathroom, closet or storage room", "yes"),
-            ("Clear 70 cm path to every main room, bedroom and bathroom", "yes"),
-            ("Window in every living room and bedroom", f"{windows} window{'s' * (windows != 1)}")]
+            ("No main room behind a bathroom, closet or storage room", rule("path", "yes")),
+            ("Clear 70 cm path to every main room, bedroom and bathroom", rule("tight", "yes")),
+            ("Window in every living room and bedroom", rule("dark", f"{windows} window{'s' * (windows != 1)}")),
+            *([("Every room of a usual size", rule("size", ""))] if "size" in broken else [])]
 
 
 def describe(result: dict, seed: int) -> dict:
@@ -126,11 +132,12 @@ def describe(result: dict, seed: int) -> dict:
     tries = "the first try" if result["tries"] == 1 else f"try {result['tries']}"
     halls = [("Halls", f"{100 * plan['halls']:.0f} %")] if len(kinds) >= HALL_ROOMS else []
     poor = "furniture" in result and faults(result["furniture"]) > 0
-    return {"title": f"Large hall: {MAX_TRIES} tries gave no plan with a smaller one" if plan["wide_hall"] else "Valid, but not everything is right" if poor else f"All checks passed on {tries}",
+    broken = sum(map(len, result.get("broken", {}).values()))
+    return {"title": f"Not a valid plan: it breaks {broken} rule{'s' * (broken != 1)}" if broken else f"Large hall: {LONGER} tries gave no plan with a smaller one" if plan["wide_hall"] else "Valid, but not everything is right" if poor else f"All checks passed on {tries}",
             "checks": checks(result), "rooms": sorted(((i, n, a, g) for i, (n, a, g) in enumerate(zip(names, size, result["groups"]))), key=lambda r: -r[2]),
             "facts": [("Inside area", f"{plan['area_m2']:.1f} m²"), ("Rooms", str(len(kinds))), *halls, ("Drawn on", f"try {result['tries']}"),
                       ("Rooms kept", str(result["kept"])) if result.get("kept") else ("Seed", str(seed))],
-            "compare": ([f"{names[living]} {size[living]:.1f} m²"] if living is not None else [])
+            "compare": (["Not valid"] if broken else []) + ([f"{names[living]} {size[living]:.1f} m²"] if living is not None else [])
                        + ([f"Bedroom{'s' * (len(beds) > 1)} {', '.join(f'{b:.1f}' for b in beds)} m²"] if beds else []),
             "fits": {i: in_words(result["furniture"]["items"], result["furniture"]["missing"], i) for i in range(len(names))} if "furniture" in result else {},
             "frame": frame(plan), "shapes": [np.round(r.exterior.coords, 3).tolist() for r in plan["rooms"]]}
@@ -158,8 +165,10 @@ def make(planner: Planner, area: float | None, rooms, seed, on_try=None, outer: 
     what = "homes with rooms like these" if isinstance(rooms, dict) else f"homes with {rooms} room{'s' * (rooms != 1)}"
     note = "" if low <= area <= high else f"{area:.0f} m² is unusual: most {what} in the data have {low} to {high} m²."
     if not results:
-        return {"plans": [], "title": f"No plan passed every check in {MAX_TRIES} tries",
+        return {"plans": [], "title": f"No plan passed every check in {LONGER} tries",
                 "text": f"Press the button again, or change {'the area or ' if outer is None else ''}the rooms. {note}".strip()}
+    if any("broken" in r for r in results):
+        note = f"No plan passed every check in {LONGER} tries. These come closest. {note}".strip()
     plans = with_files(results, seed, outer, note)
     seconds = time.monotonic() - start  # the whole wait, with furniture and files
     return {"plans": plans, "title": f"{len(plans)} plan{'s' * (len(plans) != 1)} in {seconds:.0f} seconds", "text": ""}
@@ -339,7 +348,7 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
                 return [], gr.update(visible=False), *nothing(how_big, area_m2, None, *ADD_IT)
             corners = corners if how_big == BY_BUILDING else None
             r = make(planner, area_m2, {k: int(v) for k, v in wanted.items()} if how == BY_ROOM else int(number["rooms"]), seed_value,
-                     lambda t, found: progress((t - 1) / MAX_TRIES, desc=f"{found} of {WANT} plans found, drawing {AHEAD} more"),
+                     lambda t, found: progress((t - 1) / LONGER, desc=f"{found} of {WANT} plans found, drawing {AHEAD} more"),
                      Polygon(corners) if corners else None)
             if not r["plans"]:
                 return [], gr.update(visible=False), *nothing(how_big, area_m2, corners, r["title"], r["text"])
@@ -359,9 +368,9 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
         def draw_rest(plans, k, full, event: gr.EventData, progress=gr.Progress()):
             """New plans around the rooms that were marked on the sheet. The plan they come from stays the first one, to compare."""
             keep = sorted(int(i) for i in event.keep)
-            found = redraw(planner, plans[k], keep, lambda t, n: progress((t - 1) / MAX_TRIES, desc=f"{n} of {WANT - 1} plans found, drawing {AHEAD} more"))
+            found = redraw(planner, plans[k], keep, lambda t, n: progress((t - 1) / LONGER, desc=f"{n} of {WANT - 1} plans found, drawing {AHEAD} more"))
             if len(found) == 1:
-                text = f"No other plan fits around {'this room' if len(keep) == 1 else 'these rooms'} in {MAX_TRIES} tries. Try again, or keep {'another one' if len(keep) == 1 else 'fewer'}."
+                text = f"No other plan fits around {'this room' if len(keep) == 1 else 'these rooms'} in {LONGER} tries. Try again, or keep {'another one' if len(keep) == 1 else 'fewer'}."
                 return gr.skip(), gr.skip(), *[{said: text}.get(c, gr.skip()) for c in shown]
             return found, gr.update(value=page.strip(found, 1), visible=True), *show(found, 1, full, new=True)
 

@@ -94,7 +94,7 @@ def test_page_shows_the_plans_or_says_clearly_that_none_was_found(plan, tmp_path
 def test_the_files_show_the_doors_the_way_the_furniture_needs_them(plan, tmp_path, monkeypatch):
     monkeypatch.setattr(app_v2, "OUTPUT_DIR", tmp_path)
     turned = tuple((k + 1) % 4 for k in app_v2.furnish(plan, G)["hung"])
-    monkeypatch.setattr(app_v2, "furnish", lambda plan, groups: {"items": [], "missing": {}, "hung": turned, "doors_hit": 0, "small_living": False, "names": ["A", "B", "C", "D"]})
+    monkeypatch.setattr(app_v2, "furnish", lambda plan, groups: {"items": [], "missing": {}, "hung": turned, "doors_hit": 0, "small_living": False, "dark_kitchen": False, "shower_behind": False, "names": ["A", "B", "C", "D"]})
     drawn = []
     monkeypatch.setattr(app_v2, "draw_plan", lambda p, g, f=None: drawn.append(p["hung"]) or draw_plan(p, g, f))
     app_v2.with_files([{"plan": plan, "groups": G, "tries": 1, "area": 54.0, "rooms": 4}], 1, None)
@@ -110,7 +110,7 @@ def test_a_large_hall_gets_no_tick(plan):
 
 
 def test_what_is_wrong_with_a_plan_is_said_first(plan):
-    result = {"area": 54, "rooms": 4, "tries": 3, "plan": plan, "groups": G, "furniture": {"items": [], "missing": {}, "doors_hit": 0, "small_living": False}}
+    result = {"area": 54, "rooms": 4, "tries": 3, "plan": plan, "groups": G, "furniture": {"items": [], "missing": {}, "doors_hit": 0, "small_living": False, "dark_kitchen": False, "shower_behind": False}}
     fine = app_v2.describe(result, 7)
     assert fine["title"] == "All checks passed on try 3" and ("Doors that hit each other", "none") in fine["checks"]
     result["furniture"] |= {"missing": {2: ["a shower"]}, "doors_hit": 1, "small_living": True}
@@ -120,6 +120,18 @@ def test_what_is_wrong_with_a_plan_is_said_first(plan):
     assert said == {"Rooms without space for what they need": "1: look at the red notes", "Doors that hit each other": "1: look at the doors",
                     "Living room larger than every bedroom": "no: look at the sizes"}
     assert page.checks(poor | {"note": ""}).count("M3 9.5") == len(poor["checks"]) - 3
+    result["furniture"]["dark_kitchen"] = True
+    assert app_v2.describe(result, 7)["checks"][0] == ("Kitchen with a window, or open to a room with one", "no: look at the kitchen")
+
+
+def test_a_plan_that_breaks_a_rule_never_looks_like_a_valid_one(plan):
+    names = app_v2.room_names(G, plan)
+    told = app_v2.describe({"area": 54, "rooms": 5, "tries": 3, "plan": plan, "groups": G, "broken": {"path": [1], "tight": [2], "size": [2]}}, 7)
+    assert told["title"] == "Not a valid plan: it breaks 3 rules" and told["compare"][0] == "Not valid"
+    said = dict(told["checks"])
+    assert said["No main room behind a bathroom, closet or storage room"] == f"no: look at {names[1].lower()}"
+    assert said["Clear 70 cm path to every main room, bedroom and bathroom"] == said["Every room of a usual size"] == f"no: look at {names[2].lower()}"
+    assert page.checks(told | {"note": ""}).count("M3 9.5") == len(told["checks"]) - 3
 
 
 def test_the_rooms_light_up_where_they_are_on_the_picture(plan):

@@ -144,7 +144,7 @@ def test_the_page_draws_the_rest_again_and_keeps_the_old_plan_to_compare(tmp_pat
     assert ("The rooms you kept", "2, unchanged") in found[1]["checks"] and "Rooms kept" in sheet and "Seed" not in sheet
     Fake.found = 0
     made, *_, said, at = calls["draw_rest"]([old], 0, True, event, progress=lambda *a, **k: None)
-    assert "plans" not in str(made) and "No other plan fits around these rooms in 32 tries" in said
+    assert "plans" not in str(made) and "No other plan fits around these rooms in 64 tries" in said
 
 
 def test_rooms_can_only_be_kept_in_a_building_that_was_given(tmp_path, monkeypatch):

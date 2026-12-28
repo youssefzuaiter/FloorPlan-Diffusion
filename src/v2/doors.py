@@ -41,10 +41,10 @@ def _floor(hinge, shut, wide) -> Polygon:
 
 
 class Doors:
-    """The ways of all doors of a plan. `best` is one number (0 to 3) for each door."""
+    """The ways of all doors of a plan that have a leaf (not the garage doors, which go up, and not wide openings). `best` is one number (0 to 3) for each door."""
 
     def __init__(self, plan: dict):
-        self.doors = plan["doors"] + plan["entrances"]
+        self.doors = [d for d in plan["doors"] if not d.get("open")] + plan["entrances"]
         ways = [_ways(d, plan) for d in self.doors]
         n = len(ways)
         self.bad = np.array([[bad for bad, _ in w] for w in ways]).reshape(n, 4)

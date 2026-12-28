@@ -1,6 +1,6 @@
 """What is wrong with plans that pass every check? Two steps, so that old and new code can be compared on exactly the same drawings:
 
-  PYTHONPATH=. python scripts/v2_flaws.py draw --ckpt step_080000.pt --out FOLDER/drawn --seed 620000 --n 60     32 drawings for each made-up wish
+  PYTHONPATH=. python scripts/v2_flaws.py draw --ckpt step_080000.pt --out FOLDER/drawn --seed 620000 --n 60     32 drawings for each made-up wish (or --tries)
   PYTHONPATH=. python scripts/v2_flaws.py finish --drawn FOLDER/drawn --out FOLDER/new                            the valid plans among them
 
 `finish` uses the code in PYTHONPATH: with a checkout of an older commit there, it makes the plans that commit would have made.
@@ -25,6 +25,8 @@ if __name__ == "__main__":
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seed", type=int)
     ap.add_argument("--n", type=int, default=60)
+    ap.add_argument("--tries", type=int, default=TRIES, help="drawings for each wish")
+    ap.add_argument("--garage", action="store_true", help="every home gets a garage")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     if a.step == "draw":
@@ -37,9 +39,11 @@ if __name__ == "__main__":
         device = "mps" if torch.backends.mps.is_available() else "cpu"
         lists, model = ChosenRoomsSampler(RoomProgramSampler(load_floors(split="train"))), load_model(a.ckpt, device)
         for i, (area, wish) in enumerate(wishes(a.n, a.seed)):
+            if a.garage and not wish["garage"]:
+                area, wish = area + 19.0, wish | {"garage": 1}  # as large as the usual one
             lists.rng = np.random.default_rng(a.seed + i)
             programs, drawn, start = [], [], time.monotonic()
-            for t in range(0, TRIES, AHEAD):  # exactly as `several` in src/v2/request.py does it
+            for t in range(0, a.tries, AHEAD):  # exactly as `several` in src/v2/request.py does it
                 programs += (some := [lists.sample(area, wish) for _ in range(AHEAD)])
                 drawn += generate(model, some, seed=a.seed + i + 1000 * t, device=device)
             (a.out / f"{i:03d}.pickle").write_bytes(pickle.dumps({"area": area, "wish": wish, "draw_s": time.monotonic() - start, "programs": programs, "drawn": drawn}))

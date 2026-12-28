@@ -41,6 +41,9 @@ GRID = 0.001           # coordinates are kept on a 1 mm grid so shared walls coi
 AREA_TOL = 0.02
 WALK = 0.70  # metres: clear path from the entrance to every room in NEEDS_PATH (98 % of real homes have it)
 NEEDS_PATH = OPEN_ROUTE | {"bath"}
+GATE, GATE_CLEAR = 2.40, 3.0  # a garage door, and the free ground a car needs in front of it
+PARKED = (1.80, 4.80, 0.60)   # a car with the space behind it, and the space to get out on one side
+WIDE_OPENING = (1.50, 2.40)   # a kitchen without a window gets an opening this wide to a living or dining room that has one
 OPEN_PAIRS_MIN_P = 0.65  # living, dining, kitchen and entry also get a second link when real homes usually have one
 
 
@@ -285,11 +288,43 @@ def possible_openings(cells: list[Polygon | None], rooms: list[Polygon | None], 
         o = _opening(facade[i][0], ENTRANCE, facade[i][1], [(-half, rooms[i])])
         if o:
             outside[i] = o
-    return {"ids": ids, "walls": walls, "outside": outside, "facade": facade}
+    return {"ids": ids, "walls": walls, "outside": outside, "facade": facade, "outer": outer}
+
+
+def _garage_door(segs, room: Polygon, outer, taken, doors: list) -> Polygon | None:
+    """A garage door on an outside wall, where a car can drive straight in: free ground in front, no other door in its way inside."""
+    half, face, step = WALL_IN / 2, WALL_OUT - WALL_IN / 2, 0.01
+    ground = [(face + t, outer, False) for t in (step, *np.arange(CLEAR, GATE_CLEAR + step, CLEAR))]
+    free, best = room.difference(unary_union([d.buffer(2 * DOOR_MARGIN + CLEAR, join_style="mitre") for d in doors])), None
+    wide, deep, out = PARKED
+    for s in _free_spans(segs, [(-half - step, room, True), *ground, (0.0, taken, False)]):
+        slack = s["span"] - GATE - 2 * DOOR_MARGIN
+        for shift in (*np.arange(0, slack, 0.2), slack) if slack > -1e-6 else ():
+            o = s | {"at": s["start"] + s["d"] * (DOOR_MARGIN + max(shift, 0.0))}
+            floor = lambda a, b: Polygon([o["at"] + o["d"] * t - o["n"] * m for t, m in ((a, half), (b, half), (b, half + deep), (a, half + deep))])
+            a, b = (GATE - wide) / 2, (GATE + wide) / 2
+            share = lambda p: round(p.intersection(free).area / p.area, 2)
+            key = share(floor(a, b)), max(share(floor(a - out, a)), share(floor(b, b + out)))
+            if best is None or key > best[0]:
+                best = key, o
+    return _door_box(best[1], GATE, half, face) if best else None
+
+
+def _wide_opening(i: int, cells, rooms, bright: list[int]) -> tuple[int, Polygon] | None:
+    """(room, opening): the widest place where kitchen i can be open to one of the `bright` rooms."""
+    half, best = WALL_IN / 2, None
+    for j in bright:
+        if cells[i].distance(cells[j]) < GRID:
+            for s in _free_spans(_segments(cells[i].boundary.intersection(cells[j].boundary)), [(half + 0.01, rooms[i], True), (-half - 0.01, rooms[j], True)]):
+                width = round(min(s["span"] - 2 * DOOR_MARGIN, WIDE_OPENING[1]), 3)
+                if width >= WIDE_OPENING[0] and (best is None or width > best[0]):
+                    best = width, j, _door_box(s | {"at": s["start"] + s["d"] * DOOR_MARGIN}, width, half, half)
+    return best[1:] if best else None
 
 
 def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], where: dict, groups: list[int]) -> dict:
-    """Choose the doors, entrances and windows from `possible_openings`, given what every room is."""
+    """Choose the doors, entrances, garage doors ("gates") and windows from `possible_openings`, given what every room is.
+    A door with "open" is a wide opening without a door leaf, between a kitchen without a window and a room that has one."""
     ids, walls, outside, facade = where["ids"], where["walls"], where["outside"], where["facade"]
     half, face = WALL_IN / 2, WALL_OUT - WALL_IN / 2
     name = [GROUPS[g] for g in groups]
@@ -324,7 +359,16 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], where:
         for comp in comps[1:]:
             if all(name[i] in OWN_ENTRANCE for i in comp):
                 enter(comp, False)
-    taken = unary_union([e["box"].buffer(WINDOW_GAP) for e in entrances])
+    gates = []
+    for i in (i for i in ids if name[i] == "garage"):
+        own = next((e for e in entrances[1:] if e["room"] == i), None)
+        for others in (entrances, [e for e in entrances if e is not own]) if own else (entrances,):  # without space for both, the garage door is enough
+            near = [d["box"] for d in doors if i in d["rooms"]] + [e["box"] for e in others if e["room"] == i]
+            if gate := _garage_door(facade[i][0], rooms[i], where["outer"], unary_union([e["box"].buffer(WINDOW_GAP) for e in others]), near):
+                gates.append({"room": i, "box": gate})
+                entrances = others
+                break
+    taken = unary_union([e["box"].buffer(WINDOW_GAP) for e in entrances + gates])
     for i in ids:
         size = rooms[i].area
         if name[i] not in WINDOW_ROOMS and not (name[i] == "other" and size >= WINDOW_OTHER_M2):
@@ -337,7 +381,12 @@ def place_doors(cells: list[Polygon | None], rooms: list[Polygon | None], where:
             o = s | {"at": s["start"] + s["d"] * (s["span"] - width) / 2}
             windows.append({"room": i, "box": _door_box(o, width, half, face)})
             need -= width
-    return {"doors": doors, "entrances": entrances, "windows": windows, "reached": sorted(reached), "through_private": sorted(through_private),
+    lit = {w["room"] for w in windows}
+    for i in (i for i in ids if name[i] == "kitchen" and i not in lit):
+        if found := _wide_opening(i, cells, rooms, [j for j in ids if name[j] in ("living", "dining") and j in lit]):
+            pair = tuple(sorted((i, found[0])))
+            doors = [d for d in doors if d["rooms"] != pair] + [{"rooms": pair, "box": found[1], "open": True}]
+    return {"doors": doors, "entrances": entrances, "gates": gates, "windows": windows, "reached": sorted(reached), "through_private": sorted(through_private),
             "off_hall": off}
 
 
@@ -538,7 +587,7 @@ def _finish(cells: list[Polygon | None], groups: list[int], area: float | None, 
     whole, kind, size = all(x is not None for x in rooms), [GROUPS[g] for g in groups], [0.0 if x is None else x.area for x in rooms]
     odd = odd_sizes(kind, size, [_width(x) for x in rooms], HALL_MOST) if whole else []
     halls = hall_share(kind, size) if whole else 0.0
-    openings = [x["box"] for x in d["doors"] + d["entrances"]]
+    openings = [x["box"] for x in d["doors"] + d["entrances"] + d["gates"]]
     walls = outer.difference(unary_union([r for r in rooms if r is not None] + openings))
     inside = sum(r.area for r in rooms if r is not None)
     lost = [i for i, r in enumerate(rooms) if r is None or r.area < MIN_ROOM_M2]
@@ -554,5 +603,5 @@ def _finish(cells: list[Polygon | None], groups: list[int], area: float | None, 
             "dark": dark, "complete": not why and not awkward and not dark and not tight and not d["off_hall"]
             and not odd and not split and outer.geom_type == "Polygon", "odd": odd, "halls": halls, "wide_hall": halls > HALL_SHARE, "split": split, "one_piece": outer.geom_type == "Polygon",
             "groups": groups, "take": take, "cells": cells, "rooms": rooms, "walls": walls, "outer": outer, "doors": d["doors"],
-            "entrances": d["entrances"], "through_private": d["through_private"], "off_hall": d["off_hall"], "unreached": missing,
+            "entrances": d["entrances"], "gates": d["gates"], "through_private": d["through_private"], "off_hall": d["off_hall"], "unreached": missing,
             "area_m2": inside, "narrow": [i for i, r in enumerate(rooms) if r is not None and r.buffer(-0.45).is_empty]}

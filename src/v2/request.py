@@ -14,6 +14,7 @@ from src.v2.outline import MAX_OUTLINE, ring
 from src.v2.sample import ACCEPT_OVERLAP_SHARE, ACCEPT_REPAIR_SHARE, WALL_BRIDGE_M, RoomProgramSampler, evaluate_layout, generate
 
 MAX_TRIES = 32
+LONGER = 64      # drawings for one request, as long as fewer plans than asked for have passed (`several`)
 MORE = 2         # groups of plans drawn on top when fewer than asked for are without a fault (`several`)
 ROOMS_SHARE = 0.957        # of the space inside the outside walls: rooms, without the inside walls (median of the training homes)
 KEEP_AREA_TOL = 0.05       # with kept rooms nothing is scaled, so the area may be this much off
@@ -34,8 +35,9 @@ def off_outline(polys: list, outer: Polygon) -> float:
     return max(inner.difference(solid).area, solid.difference(inner).area) / inner.area
 
 
-def finish(program: dict, drawn: list, area: float, outer: Polygon | None = None) -> dict | None:
-    """One drawing -> a finished plan, or None when it breaks a rule. With `outer`, the building gets exactly that outline."""
+def finish(program: dict, drawn: list, area: float, outer: Polygon | None = None, near: list | None = None) -> dict | None:
+    """One drawing -> a finished plan, or None when it breaks a rule. With `outer`, the building gets exactly that outline.
+    `near` collects the plans that are whole homes of the right size, with every room reachable, but break another rule (`broken`)."""
     layout = evaluate_layout(drawn, area, len(program["rooms"]))
     groups = [r["group"] for r in program["rooms"]]
     keep = {i: Polygon(r["keep"]) for i, r in enumerate(program["rooms"]) if "keep" in r}
@@ -48,12 +50,23 @@ def finish(program: dict, drawn: list, area: float, outer: Polygon | None = None
     elif not layout["accepted"]:
         return None
     plan = build_plan(layout["polygons_m"], groups, area, outer=outer, keep=keep)
-    if not plan["complete"] or any(plan["cells"][i].symmetric_difference(c).area > 0.01 * c.area for i, c in keep.items()) \
-            or (keep and abs(plan["area_m2"] - area) > KEEP_AREA_TOL * area):
+    if not plan["complete"] and (near is None or not plan["ok"] or not plan["one_piece"] or plan["split"]):
+        return None
+    if any(plan["cells"][i].symmetric_difference(c).area > 0.01 * c.area for i, c in keep.items()) or (keep and abs(plan["area_m2"] - area) > KEEP_AREA_TOL * area):
         return None
     types = [program["rooms"][j].get("type", "") for j in plan["take"]]  # rooms may have swapped names
     plan["names"] = room_names(plan["groups"], plan, types)
-    return {"plan": plan, "groups": plan["groups"], "asked": groups, "types": types, "polygons_m": layout["polygons_m"], "drawn": drawn}
+    done = {"plan": plan, "groups": plan["groups"], "asked": groups, "types": types, "polygons_m": layout["polygons_m"], "drawn": drawn}
+    if plan["complete"]:
+        return done
+    near.append(done)
+    return None
+
+
+def broken(plan: dict) -> dict[str, list[int]]:
+    """The rules that a plan from `near` breaks, and the rooms: "path" (reached through a private room), "hall" (not off a hall),
+    "dark" (no window), "tight" (no clear way in), "size" (much too small or too large)."""
+    return {k: rooms for k, name in (("path", "awkward"), ("hall", "off_hall"), ("dark", "dark"), ("tight", "tight"), ("size", "odd")) if (rooms := sorted(set(plan[name])))}
 
 
 def around(done: dict, keep: list[int]) -> tuple[dict, Polygon | None]:
@@ -117,31 +130,58 @@ def fulfil(model, requests: list[tuple[float, int]], sampler: RoomProgramSampler
 
 
 def several(model, sampler, area: float | None, rooms, want: int = 4, max_tries: int = MAX_TRIES, seed: int = 0, device: str = "cpu",
-            on_try=None, ahead: int = 8, outer: Polygon | None = None, program: dict | None = None, faults=None) -> list[dict]:
+            on_try=None, ahead: int = 8, outer: Polygon | None = None, program: dict | None = None, faults=None, repair=None, longer: int = LONGER) -> list[dict]:
     """Up to `want` different plans for one request, in the order they were drawn. Each one passes every rule.
-    Plans with a wide hall (`wide_hall`) are only returned when there is no other.
+    Plans with a wide hall (`wide_hall`) are only returned when there is no other. After max_tries drawings with fewer than `want` plans,
+    up to `longer` are drawn. When not one passes, the closest ones are returned: these have "broken", the rules they break.
 
     With `faults` (a plan -> how much is wrong with it all the same, such as a bathroom without space for a shower), the best of all plans
-    found come first, and up to MORE groups are drawn on top as long as fewer than `want` have no fault.
+    found come first, and up to MORE groups are drawn on top as long as fewer than `want` have no fault. `repair` (a plan -> the same or a
+    better one) is first tried on the plans with a fault, as many as are needed.
 
     With `outer` (the outside of a building, around (0, 0)), every plan fills it, and the area follows from it.
     With `program` (from `around`), every plan has these rooms, and the kept ones stay where they are."""
-    found, wide, given, extra = [], [], {}, 0
+    found, wide, near, given, extra = [], [], [], {}, 0
+
+    def mend(plans: list[dict]) -> int:
+        """Repairs plans until enough have no fault, the least faulty first. Returns how many have none."""
+        fine = sum(r["faults"] == 0 for r in plans)
+        for r in sorted((r for r in plans if r["faults"] and "mended" not in r), key=lambda r: r["faults"]) if repair else ():
+            if fine >= want:
+                break
+            r |= repair(r) | {"mended": True}
+            r["faults"] = faults(r)
+            fine += r["faults"] == 0
+        return fine
+
     if outer is not None:
         inner = inside_of(outer)
         area, given = ROOMS_SHARE * inner.area, {"outline": ring(inner).tolist()}
     if program is not None:
         area = program["area_m2"]
-    for t in range(0, max_tries, ahead):
+    for t in range(0, max(max_tries, longer), ahead):
+        if t >= max_tries and len(found) >= want:
+            break
         if on_try:
             on_try(t + 1, len(found))
-        programs = [program or sampler.sample(area, rooms) | given for _ in range(min(ahead, max_tries - t))]
+        programs = [program or sampler.sample(area, rooms) | given for _ in range(min(ahead, (max_tries if t < max_tries else longer) - t))]
         for k, (p, drawn) in enumerate(zip(programs, generate(model, [asked(p) for p in programs], seed=seed + 1000 * t, device=device)), t + 1):
-            if done := finish(p, drawn, area, outer):
-                done = {"area": area, "rooms": len(p["rooms"]), "tries": k} | done
-                (wide if done["plan"]["wide_hall"] else found).append(done | {"faults": faults(done) if faults else 0})
+            close = len(near)
+            if done := finish(p, drawn, area, outer, near):
+                done = {"area": area, "rooms": len(p["rooms"]), "tries": k, "fixed": outer is not None or program is not None,
+                        "still": [i for i, r in enumerate(p["rooms"]) if "keep" in r]} | done
+                done["faults"] = faults(done) if faults else 0
+                (wide if done["plan"]["wide_hall"] else found).append(done)
+            for miss in near[close:]:
+                miss |= {"area": area, "rooms": len(p["rooms"]), "tries": k, "broken": broken(miss["plan"])}
         if len(found) >= want:
-            if sum(r["faults"] == 0 for r in found) >= want or extra == MORE:
+            if mend(found) >= want or extra == MORE:
                 break
             extra += 1
+    mend(found or wide)
+    if not found and not wide:
+        near = sorted(near, key=lambda r: (sum(map(len, r["broken"].values())), r["plan"]["wide_hall"], r["tries"]))[:want]
+        for r in near:
+            r["faults"] = faults(r) if faults else 0
+        return near
     return sorted(found or wide, key=lambda r: r["faults"])[:want]

@@ -144,6 +144,12 @@ def save_pdf(plan: dict, groups: list[int], path: Path, furniture: list | None =
             page.shape(put(part), 0.13, DARK, fill=1.0)
         (x0, y0), (x1, y1) = np.min(x["box"][0][0], 0), np.max(x["box"][0][0], 0)
         page.line(*((at((x0, (y0 + y1) / 2)), at((x1, (y0 + y1) / 2))) if x1 - x0 > y1 - y0 else (at(((x0 + x1) / 2, y0)), at(((x0 + x1) / 2, y1)))), 0.13)
+    for x in s["gates"]:
+        for part in x["box"]:
+            page.shape(put(part), 0.13, DARK, fill=1.0)
+        (x0, y0), (x1, y1) = np.min(x["box"][0][0], 0), np.max(x["box"][0][0], 0)
+        for t in (0.25, 0.5, 0.75):
+            page.line(*((at((x0, y0 + t * (y1 - y0))), at((x1, y0 + t * (y1 - y0)))) if x1 - x0 > y1 - y0 else (at((x0 + t * (x1 - x0), y0)), at((x0 + t * (x1 - x0), y1)))), 0.1)
     for d in s["doors"]:
         hinge, shut, wide_open = (np.array(at(d[k])) for k in ("hinge", "shut", "open"))
         page.line(hinge, wide_open, 0.3)

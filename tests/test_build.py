@@ -140,7 +140,7 @@ def test_several_plans_are_collected_until_there_are_enough(monkeypatch):
             return {"rooms": types}
 
     monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [apart, good, good][:len(programs)])
-    ask = lambda want, tries: [r["tries"] for r in R.several(None, Lists(), 36.0, 3, want, tries, ahead=3)]
+    ask = lambda want, tries: [r["tries"] for r in R.several(None, Lists(), 36.0, 3, want, tries, ahead=3, longer=0)]
     assert ask(3, 9) == [2, 3, 5] and ask(3, 4) == [2, 3] and ask(1, 9) == [2]
 
 
@@ -266,8 +266,8 @@ def test_a_plan_with_a_large_hall_is_only_used_when_there_is_no_other(monkeypatc
     monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [large, small, large][:len(programs)])
     one = R.fulfil(None, [(62.0, 5)], Lists(), max_tries=3, ahead=3)[0]
     assert one["tries"] == 2 and not one["plan"]["wide_hall"]
-    assert [r["tries"] for r in R.several(None, Lists(), 62.0, 5, 4, 3, ahead=3)] == [2]
+    assert [r["tries"] for r in R.several(None, Lists(), 62.0, 5, 4, 3, ahead=3, longer=0)] == [2]
     monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [large] * len(programs))
     one = R.fulfil(None, [(62.0, 5)], Lists(), max_tries=3, ahead=3)[0]
     assert one["tries"] == 3 and one["plan"]["wide_hall"] and 0.16 < one["plan"]["halls"] <= 0.25
-    assert all(r["plan"]["wide_hall"] for r in R.several(None, Lists(), 62.0, 5, 4, 3, ahead=3))
+    assert all(r["plan"]["wide_hall"] for r in R.several(None, Lists(), 62.0, 5, 4, 3, ahead=3, longer=0))

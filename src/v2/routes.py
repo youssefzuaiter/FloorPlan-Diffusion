@@ -44,6 +44,7 @@ SMALL_HOME = 6.5
 TIGHT = {"living": (8.8, 2.3), "bedroom": (5.8, 2.0), "kitchen": (2.9, 1.4), "dining": (3.4, 1.5), "bath": (1.8, 1.0)}
 
 
+CAR_ROOM = (11.5, 2.4)  # m2 and metres: the smallest garage that a car fits into (2.4 x 4.8 m)
 SERVICE = {"bath", "closet", "storage", "utility"}  # never larger than the usual largest size: no 19 m2 closets
 
 
@@ -53,7 +54,7 @@ def hall_share(name: list[str], area: list[float]) -> float:
 
 
 def odd_sizes(name: list[str], area: list[float], width: list[float], halls_up_to: float | None = None) -> list[int]:
-    """Living rooms, bedrooms, kitchens, dining rooms and bathrooms that are unusually small, and halls and service rooms that are too large."""
+    """Living rooms, bedrooms, kitchens, dining rooms and bathrooms that are unusually small, garages no car fits into, and halls and service rooms that are too large."""
     main = SOCIAL | {"bedroom", "bath"}
     largest = {k: max((i for i, n in enumerate(name) if n == k), key=lambda i: area[i], default=None) for k in SECOND}
     roomy = min(max((sum(area) / len(name) - SMALL_HOME) / (8 - SMALL_HOME), 0.0), 1.0)
@@ -67,7 +68,8 @@ def odd_sizes(name: list[str], area: list[float], width: list[float], halls_up_t
     wide = hall_share(name, area) > (halls_up_to or HALL_SHARE)
     return [i for i, n in enumerate(name) if n in main and (area[i] < least(i, n)[0] or width[i] < least(i, n)[2])
             or wide and i == hall
-            or n in SERVICE and area[i] > USUAL[n][1]]
+            or n in SERVICE and area[i] > USUAL[n][1]
+            or n == "garage" and (area[i] < CAR_ROOM[0] or width[i] < CAR_ROOM[1])]
 
 
 def neighbours(ids, links, name: list[str]) -> dict[int, dict[int, float]]:

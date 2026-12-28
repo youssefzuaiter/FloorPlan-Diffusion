@@ -133,4 +133,4 @@ def test_the_new_names_stay_the_same_the_next_time():
 def test_a_small_living_room_and_doors_that_hit_count_as_faults(home):
     plan, groups, found = home
     assert found["doors_hit"] == 0 and not found["small_living"] and faults(found) == 0
-    assert faults({"missing": {1: ["a toilet", "a shower"]}, "doors_hit": 1, "small_living": True}) == 4
+    assert faults({"missing": {1: ["a toilet", "a shower"]}, "doors_hit": 1, "small_living": True, "dark_kitchen": True, "shower_behind": True}) == 6
