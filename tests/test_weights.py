@@ -64,3 +64,12 @@ def test_the_app_only_fetches_what_is_not_on_this_computer(server, tmp_path, mon
     got = app_v2.own_or_fetched()
     assert got["ckpt"] == here and got["floors"] == tmp_path / "w" / "room_lists.jsonl"
     assert [p.name for p in (tmp_path / "w").iterdir()] == ["room_lists.jsonl"]  # not the weights that are here already
+
+
+def test_the_published_room_lists_give_the_same_plans_and_no_drawings():
+    from scripts.v2_make_space import lists_only
+    home = {"plan": "p", "floor": "1", "split": "train", "area_m2": 57.349999999999994, "outline": [[0.1, 0.2]],
+            "rooms": [{"group": 1, "type": "LivingRoom", "area_m2": 22.0912345, "corners": [[0.1, 0.2], [0.3, 0.2], [0.3, 0.4], [0.1, 0.4]]}]}
+    got = json.loads(json.dumps(lists_only(home)))
+    assert got["area_m2"] == home["area_m2"] and got["rooms"][0]["area_m2"] == 22.0912345  # rounding them gives other plans for the same seed
+    assert got["rooms"][0]["corners"] == [[0, 0]] * 4 and "outline" not in got

@@ -10,15 +10,27 @@ Version 1 drew pixels, and its room count was almost never right. Version 2 is a
 
 ![Version 2 app: 80 m² with 2 bedrooms, four furnished plans to choose from](docs/app_v2_screenshot.jpg)
 
+### Try it
+
+With Python 3.12 or newer, on a Mac, Linux or Windows computer (tried on a Mac only):
+
+```bash
+git clone https://github.com/youssefzuaiter/FloorPlan-Diffusion && cd FloorPlan-Diffusion && python3 start.py
+```
+
+The first start installs the packages into a folder inside the project (1.2 GB) and downloads the trained weights (120 MB). Then open http://127.0.0.1:7861, type "3+1, 110 m²" or "2 bedrooms, 75 m²", and press Enter. No graphics card is needed: on a Mac laptop, one request took 6.4 seconds with only the processor and 5.5 with its graphics.
+
 ### Furniture that has to fit
 
 Every plan is furnished with pieces in real sizes: beds, wardrobes, sofas, tables, kitchen units, toilets, showers and more. Rules place them, not the model: doors must still open, tall pieces stay away from windows, and there must be room to walk to everything. The list beside the plan says what fits in each room, and in red what does not ("No space for a shower"). One switch shows the plan with or without furniture, and the picture, the 3D model, the CAD drawing and the Blender file follow it.
 
-Furniture never changes which plans are shown, so all the numbers below stay as they were measured. In 60 plans for validation homes, all 104 bedrooms fit a bed, but 13 of 91 bathrooms and toilets had no space for the shower they should have, and 6 had none for a toilet. The model learned room sizes from drawings, not from what has to go into the rooms.
+The model learned room sizes from drawings, not from what has to go into the rooms, so not every plan that passes the checks is a good one. The app now looks for that, shows the best plans first, and says what is still wrong:
+
+RESULTS_TABLE
 
 ### Describe it, save it, print it
 
-- **Describe the home in words.** "Three bedrooms, two bathrooms, storage, about 95 m²" fills in the form and draws the plans. If something was misunderstood, you correct the form and draw again. A small language model on your own computer reads the text ([Ollama](https://ollama.com) with `qwen2.5:3b` or `llama3.2:3b`); nothing is sent anywhere, and without it the text box is hidden. The model only copies facts, ordinary code counts the bedrooms and checks the size. On 20 sentences in five languages, with the target written down before (16), **16 were completely right** and 155 of 160 fields. That is a small test, written by the author of the instructions. It fails on things like the Turkish "3+1".
+- **Describe the home in words.** "Three bedrooms, two bathrooms, storage, about 95 m²" fills in the form and draws the plans. If something was misunderstood, you correct the form and draw again. Short descriptions in English and Turkish, such as "3+1, 110 m²", are read by simple rules, and words the rules don't know are named on the page. For longer ones, a small language model on your own computer helps if it is installed ([Ollama](https://ollama.com) with `qwen2.5:3b` or `llama3.2:3b`). Nothing is sent anywhere. On 20 short descriptions, with the target written down before the code (17), the rules alone got **20 completely right**. On 20 harder sentences in five languages, rules and language model together got **17**. Both are small tests, written by the author of the rules, so expect less from real visitors.
 - **Save a plan** and find it again under "Saved plans", with all its files. The app only keeps the files of the last 20 requests otherwise.
 - **A sheet to print**, true to scale: 1:100 on A4 when the home fits, otherwise A3, otherwise 1:200. With outside measurements, the size of every room, and a 50 mm line to check that the printer did not shrink it.
 
@@ -69,7 +81,7 @@ This needed another training on a free Colab GPU (71 minutes). The model sees th
 ### Choose the rooms, compare plans, open them in AutoCAD and Blender
 
 - **Choose the rooms:** 0–5 bedrooms, 1–3 bathrooms, closets, storage, a dining room, a utility room, a garage. A living room, a kitchen and a hall are always included. Asking for just a number of rooms still works.
-- **Up to four different plans** per request, side by side, furnished, in about 5 seconds on a laptop.
+- **Up to four different plans** per request, side by side, furnished, TIMING.
 - **CAD drawing (.dxf)** in real millimetres, with separate layers for walls, doors, windows, furniture, rooms, names and dimensions, and doors, windows and furniture as blocks. AutoCAD 2026 opens it without errors.
 - **Blender file (.blend)** in real size, with named walls, floors, doors, windows and furniture.
 - When AutoCAD (or another CAD program) and Blender are installed, buttons in the app open the plan there directly.
@@ -169,13 +181,15 @@ A plan must pass all of these:
 
 ### Run version 2
 
-Do the installation and dataset download from [How to Run](#how-to-run) first, then:
+`python3 start.py` is all you need to use the app ([Try it](#try-it)). It passes options on, such as `--port 7870`. The weights are files of a [release](https://github.com/youssefzuaiter/FloorPlan-Diffusion/releases/tag/weights-v2); each one is checked against its SHA-256 before it is used.
+
+To train or measure it yourself, do the installation and dataset download from [How to Run](#how-to-run) first, then:
 
 ```bash
 python -m src.v2.data        # builds data/processed/v2/floors.jsonl
 ```
 
-The trained weights (35 MB, and 41 MB each for outlines and for keeping rooms) are not in Git. Train them with `notebooks/colab_v2_long.ipynb`, or directly:
+Train the weights with `notebooks/colab_v2_long.ipynb`, or directly:
 
 ```bash
 python -m src.v2.train --run outputs/v2/long80k --steps 80000 --batch 64 --ckpt_every 5000 --eval_every 1000
@@ -185,14 +199,14 @@ python -m src.v2.train --run outputs/v2/long80k --steps 80000 --batch 64 --ckpt_
 python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt        # http://127.0.0.1:7861
 ```
 
-To fill building outlines, train further from those weights with `--outline`, and give the app the result (without it, the upload is hidden):
+To fill building outlines, train further from those weights with `--outline`, and give the app the result:
 
 ```bash
 python -m src.v2.train --run outputs/v2/outline40k --init outputs/v2/long80k/step_080000.pt --outline --steps 40000 --batch 64 --ckpt_every 5000 --eval_every 1000
 python app_v2.py --ckpt outputs/v2/long80k/step_080000.pt --outline_ckpt outputs/v2/outline40k/step_040000.pt
 ```
 
-To keep rooms, train further from the outline weights with `--keep` (or use `notebooks/colab_v2_keep.ipynb`), and add the result with `--keep_ckpt` (without it, rooms can't be marked):
+To keep rooms, train further from the outline weights with `--keep` (or use `notebooks/colab_v2_keep.ipynb`), and add the result with `--keep_ckpt`:
 
 ```bash
 python -m src.v2.train --run outputs/v2/keep40k --init outputs/v2/outline40k/step_040000.pt --outline --outline_drop 0.2 --keep 0.9 --stretch 0.12 --steps 40000 --batch 64 --ckpt_every 5000 --eval_every 1000
@@ -316,8 +330,10 @@ Step-by-step Colab runbooks are in `docs/colab_*.md`; the training notebook is `
 ```
 app.py                  Gradio application, version 1
 app_v2.py               Gradio application, version 2
+start.py                installs and starts version 2 with one command
 colab_train.ipynb       Colab training notebook
 requirements.txt        pinned dependencies
+requirements-app.txt    only those that version 2 of the app needs
 project_plan.md         decisions and measured results of each phase
 src/data/               download, SVG parser, dataset, constraint normalization
 src/models/             U-Net, constraint embeddings, training, sampling, ONNX export/inference
@@ -332,7 +348,8 @@ docs/                   Colab runbooks, diagnosis notes, leakage audit, report b
 ## Data and Weights
 
 - **Data:** CubiCasa5K is licensed CC BY-NC-SA 4.0 and is **not redistributed** here. `src/data/download_cubicasa.py` fetches it; the processed masks are rebuilt on first use.
-- **Weights:** about 250 MB each (baseline EMA, fine-tune checkpoints) and the 124 MB FP16 ONNX export are kept on Google Drive, not in Git.
+- **Weights of version 2** (120 MB together) are published as files of a release under **CC BY-NC-SA 4.0**, the licence of the data they were trained on: not for commercial use. With them come the room lists: how many rooms the training homes have, of which kind and size, without their drawings.
+- **Weights of version 1:** about 250 MB each (baseline EMA, fine-tune checkpoints) and the 124 MB FP16 ONNX export are kept on Google Drive, not in Git.
 
 ## Limitations and Next Steps
 

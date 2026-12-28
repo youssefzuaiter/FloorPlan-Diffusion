@@ -19,9 +19,9 @@ CODE = ("app_v2.py", "src/__init__.py", "src/data/__init__.py", "src/data/svg_pa
 
 
 def lists_only(floor: dict) -> dict:
-    """A training home without its drawing: no corners, no outline."""
-    rooms = [{"group": r["group"], "type": r["type"], "area_m2": round(r["area_m2"], 2), "corners": [[0, 0]] * len(r["corners"])} for r in floor["rooms"]]
-    return {"plan": floor["plan"], "floor": floor["floor"], "split": "train", "area_m2": round(floor["area_m2"], 2), "rooms": rooms}
+    """A training home without its drawing: no corners, no outline. The sizes stay exact: rounded, the same seed gives other plans."""
+    rooms = [{"group": r["group"], "type": r["type"], "area_m2": r["area_m2"], "corners": [[0, 0]] * len(r["corners"])} for r in floor["rooms"]]
+    return {"plan": floor["plan"], "floor": floor["floor"], "split": "train", "area_m2": floor["area_m2"], "rooms": rooms}
 
 
 if __name__ == "__main__":

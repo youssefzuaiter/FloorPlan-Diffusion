@@ -24,7 +24,7 @@ def main() -> int:
                 return 1
             print("First start: making a folder for the packages ...")
             subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True)
-        print("Installing the packages, only this once. This takes a few minutes and about 1 GB of disk space ...")
+        print("Installing the packages, only this once. This takes a few minutes and 1.2 GB of disk space ...")
         if subprocess.run([str(PYTHON), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(WANTED)]).returncode:
             print("Some packages could not be installed: the reason is above. Check the internet connection and start again.")
             return 1
