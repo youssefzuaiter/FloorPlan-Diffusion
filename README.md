@@ -26,7 +26,16 @@ Every plan is furnished with pieces in real sizes: beds, wardrobes, sofas, table
 
 The model learned room sizes from drawings, not from what has to go into the rooms, so not every plan that passes the checks is a good one. The app now looks for that, shows the best plans first, and says what is still wrong:
 
-RESULTS_TABLE
+| 60 new made-up requests, the same drawings | Before | Now | Target |
+|---|---|---|---|
+| Plans shown with nothing wrong | 31 of 176 (18 %) | **103 of 175 (59 %)** | 60 %, **missed** |
+| First plans with nothing wrong | 11 of 58 (19 %) | **42 of 58 (72 %)** | 75 %, **missed** |
+| Plans in which two doors hit each other | 100 | **5** | 5 %, met |
+| Plans with a bedroom larger than the living room | 38 | **21** | 15 %, met |
+
+"Nothing wrong" means that every room has space for what it can't do without, no doors hit each other, and no bedroom is larger than the living room. In real homes, measured with the same doors and furniture, 45 of 60 have space for everything and no doors that hit. The targets were written down before the requests were drawn. Most of the improvement came from the code around the model, not from training: details in [docs/v2_better_plans.md](docs/v2_better_plans.md).
+
+What is still wrong most often: a small second bathroom without space for its toilet (32 of 258 bathrooms and toilets), one without a shower (13), and a dining room too small for a table (11 of 59). **Garages have no garage door yet**, only a normal door.
 
 ### Describe it, save it, print it
 
@@ -81,7 +90,7 @@ This needed another training on a free Colab GPU (71 minutes). The model sees th
 ### Choose the rooms, compare plans, open them in AutoCAD and Blender
 
 - **Choose the rooms:** 0–5 bedrooms, 1–3 bathrooms, closets, storage, a dining room, a utility room, a garage. A living room, a kitchen and a hall are always included. Asking for just a number of rooms still works.
-- **Up to four different plans** per request, side by side, furnished, TIMING.
+- **Up to four different plans** per request, side by side, furnished, usually in about 10 seconds on a laptop (20 timed requests: 6.5 to 17 seconds).
 - **CAD drawing (.dxf)** in real millimetres, with separate layers for walls, doors, windows, furniture, rooms, names and dimensions, and doors, windows and furniture as blocks. AutoCAD 2026 opens it without errors.
 - **Blender file (.blend)** in real size, with named walls, floors, doors, windows and furniture.
 - When AutoCAD (or another CAD program) and Blender are installed, buttons in the app open the plan there directly.
@@ -115,7 +124,7 @@ The plans in the final test below passed every check, but looking at them showed
 - **This is not a final test result.** The version was developed on these validation homes; the test homes were already used for the version below.
 - It was the second attempt at a 95 % target. The first reached 90.8 % within 16 drawings, because its minimum room sizes did not suit very small homes.
 - An independent check found one delivered plan with a sealed-off corner. A new rule now rejects this; counting it and two similar plans as failures gives 98.4 %.
-- The stricter checks need more redraws, but 8 plans are drawn at once, so a request takes about 2 seconds on a laptop (6 at most in 21 timed requests).
+- The stricter checks need more redraws, but 8 plans are drawn at once, so a drawing that passes took about 2 seconds on a laptop (6 at most in 21 timed requests; one plan, without furniture and files).
 
 ![12 random plans of the hall version, before the smaller halls](docs/v2_hall_plans.png)
 
@@ -297,7 +306,7 @@ Requires Python 3.12. Versions are pinned in `requirements.txt`.
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python -m src.data.download_cubicasa      # downloads CubiCasa5K from Zenodo, checks MD5
-python -m pytest tests/                   # 230 tests
+python -m pytest tests/                   # 278 tests
 ```
 
 Training (Colab T4 recommended; `--resume` continues from the newest checkpoint):
@@ -341,7 +350,7 @@ src/utils/              room/door reader (topology), validator, 3D mesh generato
 src/v2/                 version 2: data, model, training, sampling, builder, checks, furniture, drawing, 3D model, CAD and Blender files, page design
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  230 pytest tests
+tests/                  278 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 
