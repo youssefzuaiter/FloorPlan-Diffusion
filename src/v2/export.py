@@ -23,7 +23,8 @@ from shapely.geometry import Polygon, box
 from shapely.ops import polylabel, unary_union
 
 from src.v2.data import GROUPS
-from src.v2.draw import _swing, free_spot, room_names
+from src.v2.doors import hang
+from src.v2.draw import free_spot, room_names
 from src.v2.furniture import ALPHA, KINDS
 from src.v2.mesh import CEILING_HEIGHT_M, FLOOR, OPENING_HEIGHT_M, SILL_M, _pane
 
@@ -41,13 +42,10 @@ def plan_shapes(plan: dict, groups: list[int], furniture: list | None = None) ->
     windows = [w["box"] for w in plan["windows"]]
     walls = plan["outer"].difference(unary_union(plan["rooms"] + windows + [o["box"] for o in openings]))
     walls = shapely.simplify(walls.buffer(-THIN, join_style="mitre").buffer(THIN, join_style="mitre"), 0)
-    doors = []
-    for o in openings:
-        b = o["box"].bounds
-        hinge, shut, wide = (at(p)[0].tolist() for p in _swing(o, plan, max(b[2] - b[0], b[3] - b[1])))
-        doors.append({"box": rings(o["box"]), "hinge": hinge, "shut": shut, "open": wide, "front": "room" in o})
+    hung = hang(plan)
+    doors = [{"box": rings(o["box"]), "hinge": at(h)[0].tolist(), "shut": at(s)[0].tolist(), "open": at(w)[0].tolist(), "front": "room" in o} for o, h, s, w in hung]
     names = plan.get("names") or room_names(groups, plan)
-    swings = unary_union([Polygon([h, s, s + w - h, w]) for o in openings for b in (o["box"].bounds,) for h, s, w in (_swing(o, plan, max(b[2] - b[0], b[3] - b[1])),)])
+    swings = unary_union([Polygon([h, s, s + w - h, w]) for _, h, s, w in hung])
 
     def label(i: int) -> tuple[float, Polygon]:
         """How high the letters of a room name are, and where it stands: on the free floor when there is furniture."""

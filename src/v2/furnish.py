@@ -20,9 +20,11 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
 from src.v2.data import GROUPS
-from src.v2.draw import _swings, room_names
+from src.v2.doors import Doors
+from src.v2.draw import TOILET, numbered, room_names
 from src.v2.furniture import KINDS, Kind
 from src.v2.mesh import SILL_M
+from src.v2.routes import small_living
 
 STEP, WALK, HALL_WALK = 0.1, 0.60, 0.90
 DOOR_CLEAR = 0.65     # free floor in front of a door, on both sides
@@ -410,24 +412,57 @@ def furnish_room(room: Room, others: list[Room], table: bool = False) -> tuple:
 # What a room cannot do without: (pieces, any of which will do; what to say when there is no place for one)
 NEEDS = {"bedroom": [("double bed|single bed", "a bed")], "kitchen": [("sink", "a sink and a stove"), ("fridge", "a fridge")],
          "living": [("sofa|small sofa", "a sofa")], "dining": [("table for 2|table for 4|table for 6|table for 8", "a table")],
-         "bath": [("toilet", "a toilet"), ("bathtub|shower|small shower", "a shower"), ("basin|small basin", "a washbasin")]}
+         "bath": [("toilet", "a toilet"), ("bathtub|shower|small shower", "a shower"), ("basin|small basin", "a washbasin")], "garage": [("car", "a car")]}
 NEEDS_NAME = {"Toilet": [("toilet", "a toilet")], "Sauna": [("sauna bench", "a bench")], "Office": [("desk", "a desk")], "Library": [("bookcase", "a bookcase")], "Gym": [],
               "Studio": [("double bed|single bed", "a bed")], "Studio room": [("double bed|single bed", "a bed")]}
 
 
-def furnish(plan: dict, groups: list[int], swings: list | None = None) -> dict:
-    """{"items": the pieces, "missing": {room: what has no place there}}. The plan itself is not changed."""
-    names, swings = plan.get("names") or room_names(groups, plan), swings or _swings(plan)
-    rooms = [Room(i, plan, groups, names, swings) for i in range(len(plan["rooms"]))]
-    items, missing = [], {}
-    for room in sorted(rooms, key=lambda r: ("dining", "kitchen").index(r.kind) if r.kind in ("dining", "kitchen") else 2):
-        found = furnish_room(room, rooms, table=any(i.kind in ("table for 4", "table for 6", "table for 8") for i in items))
-        items += found
-        have = {i.kind for i in found}
-        gone = [what for some, what in NEEDS_NAME.get(room.name, NEEDS.get(room.kind, [])) if not have & set(some.split("|"))]
-        if gone:
-            missing[room.i] = gone
-    return {"items": items, "missing": missing}
+def furnish(plan: dict, groups: list[int]) -> dict:
+    """{"items": the pieces, "missing": {room: what has no place there}, "hung": which way each door opens,
+    "doors_hit": how many pairs of doors still hit each other, "small_living": is a bedroom larger than the living room?}. The plan itself is not changed.
+
+    A door is turned when a room gets something it can't do without that way, as in a small bathroom whose door opens into the hall.
+    "names": a second bathroom without space for a shower is a toilet, as most second bathrooms in real homes are."""
+    names, doors, known = plan.get("names") or room_names(groups, plan), Doors(plan), {}
+
+    def all_rooms(way: tuple) -> tuple[list, dict]:
+        rooms = [Room(i, plan, groups, names, doors.swings(way)) for i in range(len(plan["rooms"]))]
+        items, missing = [], {}
+        for room in sorted(rooms, key=lambda r: ("dining", "kitchen").index(r.kind) if r.kind in ("dining", "kitchen") else 2):
+            table = any(i.kind in ("table for 4", "table for 6", "table for 8") for i in items)
+            key = room.i, table, tuple(k for k, d in zip(way, doors.doors) if room.i in (*d.get("rooms", ()), d.get("room")))
+            if key not in known:
+                known[key] = furnish_room(room, rooms, table=table)
+            items += known[key]
+            have = {i.kind for i in known[key]}
+            gone = [what for some, what in NEEDS_NAME.get(room.name, NEEDS.get(room.kind, [])) if not have & set(some.split("|"))]
+            if gone:
+                missing[room.i] = gone
+        return items, missing
+
+    count = lambda missing: sum(map(len, missing.values()))
+    items, missing = all_rooms(doors.best)
+    for i in [] if plan.get("hung") else sorted(missing):
+        for way in doors.turned(i):
+            if count((new := all_rooms(way))[1]) < count(missing):
+                doors.best, (items, missing) = way, new
+                break
+    baths, washed = [i for i, g in enumerate(groups) if GROUPS[g] == "bath"], {i.room for i in items if i.kind in ("bathtub", "shower", "small shower")}
+    if washed and (small := [i for i in baths if missing.get(i) == ["a shower"]]):
+        names = numbered([TOILET if i in small else n for i, n in enumerate(names)])
+        known.clear()
+        items, missing = all_rooms(doors.best)
+    elif baths and not washed:  # a home without any shower
+        i = max(baths, key=lambda i: plan["rooms"][i].area)
+        missing[i] = [w for w in missing.get(i, []) if w != "a shower"] + ["a shower"]
+    return {"items": items, "missing": missing, "names": names, "hung": doors.best, "doors_hit": doors.hits(doors.best),
+            "small_living": small_living([GROUPS[g] for g in groups], [r.area for r in plan["rooms"]])}
+
+
+def faults(furniture: dict) -> int:
+    """How much is wrong with a plan that passed every check: pieces without a place, doors that hit each other, and a living room
+    that is smaller than a bedroom."""
+    return sum(map(len, furniture["missing"].values())) + furniture["doors_hit"] + furniture["small_living"]
 
 
 SAY = ("double bed", "single bed", "wardrobe 180", "wardrobe 120", "wardrobe 60", "desk", "sofa", "small sofa", "table for 8", "table for 6", "table for 4", "table for 2",

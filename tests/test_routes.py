@@ -9,8 +9,8 @@ from src.v2.build import HALL_WIDTH, build_plan, pinched
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import room_names
-from src.v2.routes import HALL_ASK, front_door, neighbours, odd_sizes, off_hall
-from src.v2.sample import RoomProgramSampler
+from src.v2.routes import HALL_ASK, front_door, name_rooms, neighbours, odd_sizes, off_hall
+from src.v2.sample import ChosenRoomsSampler, RoomProgramSampler
 
 
 def g(*names):
@@ -101,6 +101,17 @@ def test_names_are_swapped_until_the_home_makes_sense():
     assert not build_plan(AROUND, g("bath", "living", "kitchen", "bedroom", "entry"), 61.0, rename=False)["complete"]
 
 
+def test_the_living_room_stays_larger_than_the_bedrooms_when_that_costs_nothing():
+    # hall 0 with every other room around it; room 1 is the living room with 14 m2, bedroom 2 has 20 m2
+    links = [(0, i) for i in range(1, 8)]
+    name = ["entry", "living", "bedroom", "bedroom", "kitchen", "bath", "closet", "storage"]
+    area = [8.0, 14.0, 20.0, 11.0, 9.0, 5.0, 3.0, 3.0]
+    take = name_rooms(name, links, set(range(8)), set(range(8)), area, [2.0, 3.0, 3.5, 3.0, 2.5, 2.0, 1.5, 1.5])
+    assert take == [0, 2, 1, 3, 4, 5, 6, 7]
+    assert name_rooms(name, links, set(range(8)), set(range(8)), area, [2.0, 3.0, 3.5, 3.0, 2.5, 2.0, 1.5, 1.5], keep={2}) == list(range(8))
+    assert name_rooms(name, links, set(range(8)), {0, 1, 3, 4}, area, [2.0, 3.0, 3.5, 3.0, 2.5, 2.0, 1.5, 1.5])[2] != 1  # not without a window
+
+
 def test_a_hall_is_extended_to_a_bedroom_it_does_not_reach():
     # hall at the front, the second bedroom at the back behind a large living room
     home = [rect(5, 0, 2, 4), rect(0, 0, 5, 8), rect(7, 2, 4, 2), rect(5, 4, 6, 4), rect(7, 0, 4, 2), rect(0, 8, 11, 3)]
@@ -147,7 +158,6 @@ def rect_(area):
 
 def test_chosen_rooms_are_exactly_the_rooms_in_the_list():
     from collections import Counter
-    from src.v2.sample import ChosenRoomsSampler
     chosen = ChosenRoomsSampler(RoomProgramSampler(load_floors(split="train")))
     for area, wish in ((90, {"bedroom": 2, "bath": 1, "closet": 1}), (150, {"bedroom": 5, "bath": 3, "closet": 3, "storage": 2, "dining": 1, "utility": 1, "garage": 1}),
                        (45, {"bedroom": 0, "bath": 1, "closet": 1}), (70, {"bedroom": 1, "bath": 2, "utility": 1})):
@@ -163,6 +173,20 @@ def test_chosen_rooms_are_exactly_the_rooms_in_the_list():
     for wrong in ({"bedroom": 9}, {"pool": 1}, {"bath": 0}, {"bedroom": 0, "bath": 1}):
         with pytest.raises(ValueError):
             chosen.sample(80, wrong)
+
+
+def test_a_garage_keeps_its_size_in_a_small_home():
+    floors = [{"plan": str(i), "floor": "1", "area_m2": 150.0 + i, "rooms": [{"group": g(k)[0], "type": "", "area_m2": a, "corners": [[0, 0]] * 4} for k, a in
+              (("living", 40.0), ("kitchen", 18.0), ("entry", 16.0), ("bedroom", 22.0), ("bedroom", 20.0), ("bath", 8.0), ("closet", 3.0), ("closet", 3.0), ("garage", 20.0 + i))]} for i in range(3)]
+    lists, wish = ChosenRoomsSampler(RoomProgramSampler(floors, hall=False)), {"bedroom": 2, "bath": 1, "closet": 2, "garage": 1}
+    size = lambda p: {GROUPS[r["group"]]: r["area_m2"] for r in p["rooms"]}
+    for area in (75, 100, 150):
+        p = lists.sample(area, wish)
+        assert 18 <= size(p)["garage"] <= 25 and sum(r["area_m2"] for r in p["rooms"]) == pytest.approx(area)
+    tiny = size(lists.sample(50, wish))
+    assert tiny["garage"] == pytest.approx(0.3 * 50)  # the rest of the home needs space too
+    without = size(lists.sample(80, wish | {"garage": 0}))
+    assert without["living"] / without["kitchen"] == pytest.approx(40 / 18) and without["living"] == pytest.approx(40 * 80 / 130)  # the others shrink with the home
 
 
 def test_a_bathroom_or_closet_is_never_as_large_as_a_living_room():

@@ -3,6 +3,7 @@ dimensions, scale bar."""
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Iterable
 
@@ -13,6 +14,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polylabel, unary_union
 
 from src.v2.data import GROUPS
+from src.v2.doors import hang
 
 LABEL = {"other": "Room", "living": "Living room", "bedroom": "Bedroom", "kitchen": "Kitchen", "dining": "Dining room",
          "bath": "Bathroom", "entry": "Hall", "closet": "Closet", "storage": "Storage", "utility": "Utility room", "garage": "Garage"}
@@ -45,7 +47,8 @@ def room_names(groups: list[int], plan: dict | None = None, types: list[str] | N
         first = {e["room"] for e in plan["entrances"]}
         name = [("Entrance hall" if i in first else "Hallway") if k == "entry" else n for i, (k, n) in enumerate(zip(kind, name))]
     if plan and kind.count("bath") > 1:
-        name = [TOILET if n == "Bathroom" and r is not None and r.area < TOILET_M2 else n for n, r in zip(name, plan["rooms"])]
+        largest = max((r.area for k, r in zip(kind, plan["rooms"]) if k == "bath" and r is not None), default=0)  # always the bathroom
+        name = [TOILET if n == "Bathroom" and r is not None and r.area < min(TOILET_M2, largest) else n for n, r in zip(name, plan["rooms"])]
     if plan and types:
         near: dict[int, set[str]] = {}
         for d in plan["doors"]:
@@ -59,32 +62,17 @@ def room_names(groups: list[int], plan: dict | None = None, types: list[str] | N
                 rooms = rooms[:-1]
             for i, n in zip(rooms, special):
                 name[i] = n
-    total, seen, out = Counter(name), Counter(), []
-    for n in name:
+    return numbered(name)
+
+
+def numbered(names: list[str]) -> list[str]:
+    """'Bedroom', 'Bedroom' -> 'Bedroom 1', 'Bedroom 2'. Numbers that are there already are replaced."""
+    names = [re.sub(r" \d+$", "", n) for n in names]
+    total, seen, out = Counter(names), Counter(), []
+    for n in names:
         seen[n] += 1
         out.append(n + (f" {seen[n]}" if total[n] > 1 else ""))
     return out
-
-
-def _swing(door: dict, plan: dict, radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Hinge, closed leaf end and open leaf end. The door opens into the smaller room if the leaf fits there, else into
-    the other one (for an entrance: outwards)."""
-    x0, y0, x1, y1 = door["box"].bounds
-    mid = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
-    along = np.array([1.0, 0.0]) if x1 - x0 > y1 - y0 else np.array([0.0, 1.0])
-    depth = min(x1 - x0, y1 - y0) / 2
-    around = [plan["rooms"][i] for i in ((door["room"],) if "room" in door else door["rooms"])]
-    options = []
-    for normal in (along[::-1], -along[::-1]):
-        face = mid + normal * depth
-        room = next((r for r in around if r.distance(Point(face + normal * 0.05)) < 1e-6), None)
-        ends = [face - along * radius / 2, face + along * radius / 2]
-        # hinge at the end nearest a corner, so the open leaf rests against a wall
-        k = 0 if room is None else min((0, 1), key=lambda k: room.contains(Point(ends[k] + (2 * k - 1) * along * 0.25 + normal * 0.05)))
-        leaf = Polygon([ends[0], ends[1], ends[1] + normal * radius, ends[0] + normal * radius])
-        fits = room is not None and leaf.difference(room).area < 0.05 * leaf.area
-        options.append((not fits, room is not None, room.area if room is not None else 0, (ends[k], ends[1 - k], ends[k] + normal * radius)))
-    return min(options, key=lambda o: o[:3])[3]
 
 
 def _label(name: str, area: float | None, size: int, halo: int = 0) -> Image.Image:
@@ -161,20 +149,11 @@ def _place_between(room: Polygon, swings, pieces, name: str, s: float) -> tuple[
     return _label(name, None, SMALL[1] * OVER, halo=3 * OVER), polylabel(room, 0.05)
 
 
-def _swings(plan: dict) -> list[tuple[dict, np.ndarray, np.ndarray, np.ndarray]]:
-    """(opening, hinge, closed leaf end, open leaf end) of every door."""
-    out = []
-    for o in plan["doors"] + plan["entrances"]:
-        b = o["box"].bounds
-        out.append((o, *_swing(o, plan, max(b[2] - b[0], b[3] - b[1]))))
-    return out
-
-
 def frame(plan: dict, swings: list | None = None) -> tuple[float, float, float, float]:
     """The part of the world the image shows, in metres: left, top, width, height. A door that opens outwards on the side of
     a dimension line pushes that line, and the edge of the image, further out."""
     x0, y0, x1, y1 = plan["outer"].bounds
-    ends = np.array([p for _, *points in (swings or _swings(plan)) for p in points])
+    ends = np.array([p for _, *points in (swings or hang(plan)) for p in points])
     left, top = (MARGIN + max(0.0, a - ends[:, k].min()) for k, a in enumerate((x0, y0)))
     return x0 - left, y0 - top, x1 - x0 + left + MARGIN, y1 - y0 + top + MARGIN + BELOW
 
@@ -233,7 +212,7 @@ def _furniture(d: ImageDraw.ImageDraw, items: list, px, s: float, width: int) ->
 def draw_plan(plan: dict, groups: list[int], furniture: list | None = None) -> Image.Image:
     """`furniture`: the "items" of src/v2/furnish.py."""
     x0, y0, x1, y1 = plan["outer"].bounds
-    swings = _swings(plan)
+    swings = hang(plan)
     left, top, wide, high = frame(plan, swings)
     s = SIZE * OVER / max(wide, high)
     w, h = round(wide * s), round(high * s)

@@ -144,6 +144,26 @@ def test_several_plans_are_collected_until_there_are_enough(monkeypatch):
     assert ask(3, 9) == [2, 3, 5] and ask(3, 4) == [2, 3] and ask(1, 9) == [2]
 
 
+def test_plans_in_which_everything_fits_are_shown_first(monkeypatch):
+    import src.v2.request as R
+    drawn = []
+    monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: drawn.append(len(programs)) or [None] * len(programs))
+    good = {"plan": {"wide_hall": False}}
+    monkeypatch.setattr(R, "finish", lambda *a: dict(good))
+
+    class Lists:
+        sample = staticmethod(lambda area, rooms: {"rooms": [{"group": 1}, {"group": 2}]})
+
+    ask = lambda faults, **k: [r["tries"] for r in R.several(None, Lists(), 36.0, 3, 4, 32, ahead=8, faults=lambda r: faults(r["tries"]), **k)]
+    assert ask(lambda t: 0) == [1, 2, 3, 4] and drawn == [8]                     # nothing wrong: as before
+    assert ask(lambda t: t % 2) == [2, 4, 6, 8]                                  # better ones of the same eight come first
+    drawn.clear()
+    assert ask(lambda t: 3 - (t == 5) - 3 * (t > 20)) == [21, 22, 23, 24] and drawn == [8, 8, 8]  # up to 16 more are drawn for them
+    drawn.clear()
+    assert ask(lambda t: 2 - (t == 9)) == [9, 1, 2, 3] and drawn == [8, 8, 8]    # and then the best of all are taken
+
+
+
 def test_windows_go_on_outside_walls_and_stay_clear_of_the_entrance():
     # living room with the only entrance, a bedroom, and a bath that should get no window
     plan = build_plan([rect(0, 0, 5, 4), rect(5, 0, 4, 4), rect(0, 4, 3, 2)], g("living", "bedroom", "bath"), 42.0)

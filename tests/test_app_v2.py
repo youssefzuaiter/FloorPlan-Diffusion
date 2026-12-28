@@ -91,12 +91,35 @@ def test_page_shows_the_plans_or_says_clearly_that_none_was_found(plan, tmp_path
     assert bad["plans"] == [] and "No plan passed" in bad["title"] and "Press the button again" in bad["text"]
 
 
+def test_the_files_show_the_doors_the_way_the_furniture_needs_them(plan, tmp_path, monkeypatch):
+    monkeypatch.setattr(app_v2, "OUTPUT_DIR", tmp_path)
+    turned = tuple((k + 1) % 4 for k in app_v2.furnish(plan, G)["hung"])
+    monkeypatch.setattr(app_v2, "furnish", lambda plan, groups: {"items": [], "missing": {}, "hung": turned, "doors_hit": 0, "small_living": False, "names": ["A", "B", "C", "D"]})
+    drawn = []
+    monkeypatch.setattr(app_v2, "draw_plan", lambda p, g, f=None: drawn.append(p["hung"]) or draw_plan(p, g, f))
+    app_v2.with_files([{"plan": plan, "groups": G, "tries": 1, "area": 54.0, "rooms": 4}], 1, None)
+    assert drawn == [turned, turned] and "hung" not in plan
+
+
 def test_a_large_hall_gets_no_tick(plan):
     plan |= {"halls": 0.25, "wide_hall": True}
     result = {"area": 54, "rooms": 4, "tries": 32, "plan": plan, "groups": G}
     fine = page.checks({"title": "", "note": "", "checks": [("Halls, share of the home", "14 %")]})
     large = page.checks({"title": "", "note": "", "checks": [("Halls, share of the home", "25 %, more than usual")]})
     assert app_v2.describe(result, 7)["title"].startswith("Large hall") and "M3 9.5" in fine and "M3 9.5" not in large
+
+
+def test_what_is_wrong_with_a_plan_is_said_first(plan):
+    result = {"area": 54, "rooms": 4, "tries": 3, "plan": plan, "groups": G, "furniture": {"items": [], "missing": {}, "doors_hit": 0, "small_living": False}}
+    fine = app_v2.describe(result, 7)
+    assert fine["title"] == "All checks passed on try 3" and ("Doors that hit each other", "none") in fine["checks"]
+    result["furniture"] |= {"missing": {2: ["a shower"]}, "doors_hit": 1, "small_living": True}
+    poor = app_v2.describe(result, 7)
+    assert poor["title"] == "Valid, but not everything is right"
+    said = dict(poor["checks"][:3])
+    assert said == {"Rooms without space for what they need": "1: look at the red notes", "Doors that hit each other": "1: look at the doors",
+                    "Living room larger than every bedroom": "no: look at the sizes"}
+    assert page.checks(poor | {"note": ""}).count("M3 9.5") == len(poor["checks"]) - 3
 
 
 def test_the_rooms_light_up_where_they_are_on_the_picture(plan):

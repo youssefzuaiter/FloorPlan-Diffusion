@@ -384,7 +384,7 @@ new MutationObserver(m => m.some(x => x.addedNodes.length && !x.target.closest?.
 def checks(p: dict) -> str:
     tick = f'<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9.5l4 4 8-9" fill="none" stroke="{GREEN}" stroke-width="2.4"/></svg>'
     look = f'<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2v9M9 13.5v2.5" fill="none" stroke="{INK}" stroke-width="2.4"/></svg>'
-    rows = "".join(f"<li>{look if 'more than usual' in b else tick}<span>{escape(a)}</span><b>{escape(b)}</b></li>" for a, b in p["checks"])
+    rows = "".join(f"<li>{look if 'more than usual' in b or ': look at' in b else tick}<span>{escape(a)}</span><b>{escape(b)}</b></li>" for a, b in p["checks"])
     note = f"<p>{escape(p['note'])}</p>" if p["note"] else ""
     return f'<section class="checks"><h3>{escape(p["title"])}</h3><ul>{rows}</ul>{note}</section>'
 

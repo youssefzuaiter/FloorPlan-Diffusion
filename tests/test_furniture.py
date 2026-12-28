@@ -8,9 +8,10 @@ from shapely.geometry import Polygon, box
 
 from src.v2.build import build_plan
 from src.v2.data import GROUPS
-from src.v2.draw import _swings, draw_plan
+from src.v2.doors import hang
+from src.v2.draw import draw_plan
 from src.v2.export import plan_shapes, save_dxf
-from src.v2.furnish import DOOR_CLEAR, Item, furnish, in_words
+from src.v2.furnish import DOOR_CLEAR, Item, faults, furnish, in_words
 from src.v2.furniture import KINDS
 from src.v2.mesh import SILL_M, build_scene
 
@@ -41,7 +42,7 @@ def test_doors_open_and_windows_stay_clear(home):
     plan, _, found = home
     for i in found["items"]:
         b = box(*i.box)
-        for o, hinge, shut, wide in _swings(plan):
+        for o, hinge, shut, wide in hang(plan | {"hung": found["hung"]}):
             assert b.intersection(Polygon([hinge, shut, shut + wide - hinge, wide])).area < 0.01, (i.kind, "door")
             assert b.distance(o["box"]) > 0.05 or b.intersection(o["box"].buffer(DOOR_CLEAR - 0.05, cap_style="flat")).area < 0.6
         if i.of.h > SILL_M + 0.1:
@@ -92,3 +93,44 @@ def test_all_files_show_the_pieces_at_the_same_place(home, tmp_path):
     assert not ezdxf.readfile(save_dxf(plan, groups, tmp_path / "b.dxf")).modelspace().query('INSERT[layer=="FURNITURE"]')
     names = set(build_scene(plan, groups, furniture=items).geometry) - set(build_scene(plan, groups).geometry)
     assert names and all(n.startswith("furniture") for n in names)
+
+
+def baths(*sizes):
+    """A hall with bathrooms (width, depth) above it, each with a door to the hall."""
+    from tests.test_doors import W, home as rooms_of
+    rooms, doors, x = [], [], 0.0
+    for k, (w, d) in enumerate(sizes, 1):
+        rooms.append((x, -d - 2 * W, x + w, -2 * W))
+        doors.append(((0, k), x + 0.5, -W, True))
+        x += w + 2 * W
+    plan = rooms_of([(0, 0, x, 2), *rooms], doors)
+    return plan, [GROUPS.index("entry"), *[GROUPS.index("bath")] * len(sizes)]
+
+
+def test_a_second_bathroom_without_space_for_a_shower_is_a_toilet():
+    got = furnish(*baths((2.4, 2.4), (1.3, 1.65)))
+    assert got["names"][1:] == ["Bathroom", "Toilet"] and got["missing"] == {}
+    assert {i.kind for i in got["items"] if i.room == 2} >= {"toilet"}
+    assert in_words(got["items"], got["missing"], 2)[1] == ""
+
+
+def test_the_only_bathroom_never_becomes_a_toilet():
+    got = furnish(*baths((1.3, 1.65)))
+    assert got["names"][1] == "Bathroom" and "a shower" in got["missing"][1]
+
+
+def test_a_home_in_which_no_bathroom_has_a_shower_says_so():
+    got = furnish(*baths((0.95, 1.5), (1.0, 1.55)))  # both small enough to be called toilets
+    assert got["names"][1:] == ["Toilet", "Bathroom"] and "a shower" in got["missing"][2]
+
+
+def test_the_new_names_stay_the_same_the_next_time():
+    plan, groups = baths((2.4, 2.4), (1.3, 1.65))
+    got = furnish(plan, groups)
+    assert furnish(plan | {"names": got["names"], "hung": got["hung"]}, groups) == got
+
+
+def test_a_small_living_room_and_doors_that_hit_count_as_faults(home):
+    plan, groups, found = home
+    assert found["doors_hit"] == 0 and not found["small_living"] and faults(found) == 0
+    assert faults({"missing": {1: ["a toilet", "a shower"]}, "doors_hit": 1, "small_living": True}) == 4

@@ -33,7 +33,7 @@ from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import draw_plan, frame, room_names
 from src.v2.export import blender_program, cad_program, open_with, save_blend, save_dxf
-from src.v2.furnish import furnish, in_words
+from src.v2.furnish import faults, furnish, in_words
 from src.v2.mesh import save_glb
 from src.v2.outline import OutlineError, drawn_outline, read_outline, ring
 from src.v2.request import MAX_TRIES, ROOMS_SHARE, around, inside_of, several
@@ -53,6 +53,12 @@ AHEAD = 8        # plans drawn at the same time
 WANT = 4         # plans to choose from
 KEEP_RUNS = 20   # newest plans kept in outputs/app_v2
 MAX_ROOMS = 18   # larger homes often fail every try (docs/v2_long80k_results.md)
+
+
+def look(result: dict) -> int:
+    """Puts the furniture in, and counts what is wrong with the plan."""
+    result["furniture"] = furnish(result["plan"], result["groups"])
+    return faults(result["furniture"])
 
 
 class Planner:
@@ -75,22 +81,29 @@ class Planner:
         """`rooms` is a number, or the rooms to include, such as {"bedroom": 2, "bath": 1}. `outer` is a building to fill."""
         lists = self.chosen if isinstance(rooms, dict) else self.lists
         lists.rng = np.random.default_rng(seed)  # same seed, same plans
-        return several(self.model if outer is None else self.filler, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer)
+        return several(self.model if outer is None else self.filler, lists, area, rooms, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer, faults=look)
 
     def redraw(self, done: dict, keep: list[int], seed: int, on_try=None, want: int = WANT - 1) -> list[dict]:
         """New plans in which the rooms `keep` of a finished plan stay as they are, and the outside of the building."""
         program, outer = around(done, keep)
-        return several(self.keeper, None, None, None, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer, program=program)
+        return several(self.keeper, None, None, None, want, seed=seed, device=self.device, on_try=on_try, ahead=AHEAD, outer=outer, program=program, faults=look)
 
     def usual_area(self, rooms) -> tuple[int, int] | None:
         return self.chosen.usual_area(rooms) if isinstance(rooms, dict) else self.usual.get(rooms)
+
+
+def quality(furniture: dict) -> list[tuple[str, str]]:
+    """What a plan that passed every check can still have wrong. "look at" gets no tick on the page."""
+    poor, hit = len(furniture["missing"]), furniture["doors_hit"]
+    return [("Rooms without space for what they need", f"{poor}: look at the red notes" if poor else "none"), ("Doors that hit each other", f"{hit}: look at the doors" if hit else "none"),
+            ("Living room larger than every bedroom", "no: look at the sizes" if furniture["small_living"] else "yes")]
 
 
 def checks(result: dict) -> list[tuple[str, str]]:
     """What was checked, and what came out."""
     plan, n = result["plan"], result["rooms"]
     doors, windows, outside = len(plan["doors"]), len(plan["windows"]), len(plan["entrances"])
-    return [*([("The rooms you kept", f"{result['kept']}, unchanged")] if result.get("kept") else []),
+    return [*(quality(result["furniture"]) if "furniture" in result else []), *([("The rooms you kept", f"{result['kept']}, unchanged")] if result.get("kept") else []),
             ("Number of rooms", f"{sum(r is not None for r in plan['rooms'])} of {n}"),
             ("Building outline", "exactly your drawing") if result.get("outer") else
             ("Inside area, without walls", f"{plan['area_m2']:.1f} of {result['area']:.0f} m²"),
@@ -111,7 +124,8 @@ def describe(result: dict, seed: int) -> dict:
     beds = sorted((size[i] for i, k in enumerate(kinds) if k == "bedroom"), reverse=True)
     tries = "the first try" if result["tries"] == 1 else f"try {result['tries']}"
     halls = [("Halls", f"{100 * plan['halls']:.0f} %")] if len(kinds) >= HALL_ROOMS else []
-    return {"title": f"All checks passed on {tries}" if not plan["wide_hall"] else f"Large hall: {MAX_TRIES} tries gave no plan with a smaller one",
+    poor = "furniture" in result and faults(result["furniture"]) > 0
+    return {"title": f"Large hall: {MAX_TRIES} tries gave no plan with a smaller one" if plan["wide_hall"] else "Valid, but not everything is right" if poor else f"All checks passed on {tries}",
             "checks": checks(result), "rooms": sorted(((i, n, a, g) for i, (n, a, g) in enumerate(zip(names, size, result["groups"]))), key=lambda r: -r[2]),
             "facts": [("Inside area", f"{plan['area_m2']:.1f} m²"), ("Rooms", str(len(kinds))), *halls, ("Drawn on", f"try {result['tries']}"),
                       ("Rooms kept", str(result["kept"])) if result.get("kept") else ("Seed", str(seed))],
@@ -159,7 +173,9 @@ def with_files(results: list[dict], seed: int, outer: Polygon | None, note: str 
     plans = []
     for k, r in enumerate(results, 1):
         r["outer"] = outer is not None
-        r["furniture"] = furnish(r["plan"], r["groups"])
+        if "furniture" not in r:
+            look(r)
+        r["plan"] = r["plan"] | {k: r["furniture"][k] for k in ("hung", "names")}  # the same doors and names in every file
         files = saved.paths(out, f"plan_{k}")
         for furnished in (True, False):
             pieces = r["furniture"]["items"] if furnished else None

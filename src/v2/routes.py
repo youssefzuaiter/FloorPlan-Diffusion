@@ -153,6 +153,12 @@ def components(ids, links) -> list[set[int]]:
     return comps
 
 
+def small_living(name: list[str], area: list[float]) -> bool:
+    """Is a bedroom larger than the living room? In real homes that happens in 2 of 100 (validation homes)."""
+    size = lambda kind: max((a for n, a in zip(name, area) if n == kind), default=None)
+    return size("living") is not None and size("bedroom") is not None and size("bedroom") > size("living")
+
+
 def name_rooms(name: list[str], links, outside, lit, area: list[float], width: list[float], keep=()) -> list[int]:
     """Swap the names of rooms until the routes make sense. Returns `take`: room i gets the name (role) of room take[i].
 
@@ -186,4 +192,18 @@ def name_rooms(name: list[str], links, outside, lit, area: list[float], width: l
         if best is None:
             break
         now, take = best
+    if small_living([name[t] for t in take], area):  # a larger room becomes the living room, if the routes stay as good
+        living = max((i for i in ids if name[take[i]] == "living"), key=lambda i: area[i])
+        others = [i for i in comp if area[i] > area[living]] if living in comp and living not in keep else []
+        tries = []
+        for i in (i for i in others if i not in keep):
+            for j in comp:  # the old living room takes the name of the larger one, or of a third room that takes that name
+                if j not in keep and j != i:
+                    new = take.copy()
+                    new[i], new[living] = take[living], take[i]
+                    if j != living:
+                        new[living], new[j] = take[j], take[i]
+                    if not small_living([name[t] for t in new], area) and ((p := problems(new)) < 1 or p <= now):
+                        tries.append((p, j != living, new))
+        take = min(tries)[2] if tries else take
     return take

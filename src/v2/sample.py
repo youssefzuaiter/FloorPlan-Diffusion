@@ -92,6 +92,9 @@ class RoomProgramSampler:
                 "rooms": [{"group": r["group"], "type": r["type"], "area_m2": a, "corners": [[0.0, 0.0]] * len(r["corners"])} for r, a in zip(rooms, sizes)]}
 
 
+CAR_M2, CAR_SHARE = (16.0, 25.0), 0.3  # a garage doesn't shrink with the home: usual sizes of real ones, and at most this share of the home
+
+
 class ChosenRoomsSampler:
     """A room list with exactly the rooms someone asked for, plus one or two halls.
 
@@ -132,7 +135,7 @@ class ChosenRoomsSampler:
         i = int(self.rng.choice(has[np.argsort(np.abs(np.log(self.area[has] / area)))[:40]]))
         rooms = [r for r in self.homes[i]["rooms"] if GROUPS[r["group"]] == kind]
         r = rooms[int(self.rng.integers(len(rooms)))]
-        return r | {"area_m2": r["area_m2"] * area / self.area[i]}
+        return r | {"area_m2": r["area_m2"] * area / self.area[i], "own_m2": r["area_m2"]}
 
     def sample(self, area: float, wish: dict[str, int], k: int = 5, look: int = 60) -> dict:
         want = self.full_wish(wish)
@@ -142,11 +145,12 @@ class ChosenRoomsSampler:
             home, rooms = self.homes[i], []
             for kind, n in {**want, "entry": 2}.items():
                 mine = sorted((r for r in home["rooms"] if GROUPS[r["group"]] == kind), key=lambda r: -r["area_m2"])[:n]
-                rooms += [r | {"area_m2": r["area_m2"] * area / self.area[i]} for r in mine]
+                rooms += [r | {"area_m2": r["area_m2"] * area / self.area[i], "own_m2": r["area_m2"]} for r in mine]
                 rooms += [self._borrow(kind, area) for _ in range(n - len(mine))] if kind != "entry" else []
-            scale = area / sum(r["area_m2"] for r in rooms)
+            fixed = {j: min(max(r["own_m2"], CAR_M2[0]), CAR_M2[1], CAR_SHARE * area) for j, r in enumerate(rooms) if GROUPS[r["group"]] == "garage"}
+            scale = (area - sum(fixed.values())) / sum(r["area_m2"] for j, r in enumerate(rooms) if j not in fixed)
             made = {"area_m2": area, "donor": home["plan"] + "/" + home["floor"],
-                    "rooms": [{"group": r["group"], "type": r["type"], "area_m2": r["area_m2"] * scale, "corners": [[0.0, 0.0]] * len(r["corners"])} for r in rooms]}
+                    "rooms": [{"group": r["group"], "type": r["type"], "area_m2": fixed.get(j, r["area_m2"] * scale), "corners": [[0.0, 0.0]] * len(r["corners"])} for j, r in enumerate(rooms)]}
             spare = spare or made
             if not odd_sizes([GROUPS[r["group"]] for r in made["rooms"]], [r["area_m2"] for r in made["rooms"]], [math.inf] * len(rooms), HALL_ASK):
                 lists.append(made)
