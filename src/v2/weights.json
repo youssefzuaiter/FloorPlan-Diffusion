@@ -1,0 +1,18 @@
+{
+  "keep.pt": {
+    "bytes": 40626418,
+    "sha256": "e4dd157ff49f4b7cd0c447fd598236d9663636358f672e3e3398f5b56aeba54b"
+  },
+  "outline.pt": {
+    "bytes": 40637251,
+    "sha256": "98617fd98b00b4ff03ea8ac07322c7eb6d1a5e91cb22edfd320241f398ff4fa8"
+  },
+  "room_lists.jsonl": {
+    "bytes": 4194134,
+    "sha256": "5f4e6979a9a427f8629c4cd4dbbd8c9d15605a5fb7b8c95de1080acbf3950a25"
+  },
+  "rooms.pt": {
+    "bytes": 34939467,
+    "sha256": "44534e43379e8da4d1ca8e2a7e76706f02835117316ba8da040a32aa3fc73eb4"
+  }
+}

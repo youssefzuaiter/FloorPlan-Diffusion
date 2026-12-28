@@ -1,4 +1,4 @@
-"""Floor plan app, v2: area and rooms in; up to four checked floor plans with walls, doors, windows a 3D model and a CAD
+"""Floor plan app, v2: area and rooms in; up to four checked floor plans with walls, doors, windows, a 3D model and a CAD
 drawing out; opens a plan in AutoCAD (or another CAD program) and Blender when they are installed.
 
     python app_v2.py                 # http://127.0.0.1:7861
@@ -8,10 +8,10 @@ The model (src/v2) draws room shapes, src/v2/build.py turns them into a building
 fails a check, another one is drawn, up to 32 times. Ask for a number of rooms, or choose which rooms. With weights trained on
 outlines (src.v2.train --outline), the plans can fill a building outline, drawn on the page or from a .dxf file; with weights
 trained to keep rooms (--keep), some rooms of such a plan can stay while the others are drawn again. With Ollama on this computer, the
-form can be filled in from a description. Version 1 (pixels) is still in app.py.
+form can be filled in from any description; without it, short ones such as "3+1, 110 m²" still work. Version 1 (pixels) is still in app.py.
 
-Needs data/processed/v2/floors.jsonl (python -m src.v2.data) and the trained weights (--ckpt). Outlines and keeping rooms need their
-own weights (--outline_ckpt, --keep_ckpt); without them these parts of the page are hidden.
+The easiest start is python3 start.py, which also installs what is needed. The trained weights are downloaded on the first start, unless there
+are some trained on this computer (outputs/v2, or --ckpt, --outline_ckpt and --keep_ckpt).
 """
 
 import argparse
@@ -28,7 +28,7 @@ import numpy as np
 import torch
 from shapely.geometry import Polygon
 
-from src.v2 import page, saved, words
+from src.v2 import page, saved, weights, words
 from src.v2.data import GROUPS
 from src.v2.dataset import load_floors
 from src.v2.draw import draw_plan, frame, room_names
@@ -49,6 +49,7 @@ FLOORS = ROOT / "data" / "processed" / "v2" / "floors.jsonl"
 OUTPUT_DIR = ROOT / "outputs" / "app_v2"
 SAVED_DIR = ROOT / "outputs" / "saved_plans"
 KEEP_CKPT = ROOT / "outputs" / "v2" / "keep40k-2_96b299a" / "step_040000.pt"
+WEIGHTS_DIR = ROOT / "weights"  # what the first start fetches when there are no weights trained here (src/v2/weights.py)
 AHEAD = 8        # plans drawn at the same time
 WANT = 4         # plans to choose from
 KEEP_RUNS = 20   # newest plans kept in outputs/app_v2
@@ -62,12 +63,12 @@ def look(result: dict) -> int:
 
 
 class Planner:
-    def __init__(self, ckpt: Path, device: str | None = None, outline_ckpt: Path = OUTLINE_CKPT, keep_ckpt: Path = KEEP_CKPT):
+    def __init__(self, ckpt: Path, device: str | None = None, outline_ckpt: Path = OUTLINE_CKPT, keep_ckpt: Path = KEEP_CKPT, floors: Path = FLOORS):
         self.device = device or ("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
         self.model = load_model(ckpt, self.device)
         self.filler = load_model(outline_ckpt, self.device) if outline_ckpt.exists() else None  # fills building outlines
         self.keeper = load_model(keep_ckpt, self.device) if keep_ckpt.exists() else None  # draws rooms around rooms that stay
-        floors = load_floors(FLOORS, "train")
+        floors = load_floors(floors, "train")
         self.lists = RoomProgramSampler(floors)
         self.chosen = ChosenRoomsSampler(self.lists)
         areas: dict[int, list[float]] = {}
@@ -440,22 +441,33 @@ def build_demo(planner: Planner, local: bool = True, note: str = "") -> gr.Block
     return demo
 
 
+def own_or_fetched() -> dict[str, Path]:
+    """Weights and room lists: those trained on this computer, or else the published ones."""
+    own = {"ckpt": (DEFAULT_CKPT, "rooms.pt"), "outline_ckpt": (OUTLINE_CKPT, "outline.pt"), "keep_ckpt": (KEEP_CKPT, "keep.pt"), "floors": (FLOORS, "room_lists.jsonl")}
+    missing = [name for p, name in own.values() if not p.exists()]
+    there = weights.fetch(WEIGHTS_DIR, missing) if missing else {}
+    return {k: p if p.exists() else there[name] for k, (p, name) in own.items()}
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--ckpt", type=Path, default=DEFAULT_CKPT)
-    p.add_argument("--outline_ckpt", type=Path, default=OUTLINE_CKPT, help="weights that fill a building outline")
-    p.add_argument("--keep_ckpt", type=Path, default=KEEP_CKPT, help="weights that draw rooms around rooms that stay")
+    p.add_argument("--ckpt", type=Path, help="other weights than the usual ones")
+    p.add_argument("--outline_ckpt", type=Path, help="weights that fill a building outline")
+    p.add_argument("--keep_ckpt", type=Path, help="weights that draw rooms around rooms that stay")
     p.add_argument("--device", choices=("mps", "cuda", "cpu"))
     p.add_argument("--port", type=int, default=7861)
     p.add_argument("--share", action="store_true", help="also create a temporary public Gradio link")
     args = p.parse_args(argv)
-    if not args.ckpt.exists():
-        print(f"no weights at {args.ckpt}; pass --ckpt path/to/step_080000.pt")
+    try:
+        use = own_or_fetched()
+    except weights.FetchError as e:
+        print(e)
         return 1
-    if not FLOORS.exists():
-        print(f"no training floors at {FLOORS}; build them with: python -m src.v2.data")
+    use |= {k: v for k in ("ckpt", "outline_ckpt", "keep_ckpt") if (v := getattr(args, k))}
+    if not use["ckpt"].exists():
+        print(f"no weights at {use['ckpt']}")
         return 1
-    planner = Planner(args.ckpt, args.device, args.outline_ckpt, args.keep_ckpt)
+    planner = Planner(use["ckpt"], args.device, use["outline_ckpt"], use["keep_ckpt"], use["floors"])
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"ready on {planner.device}")
     build_demo(planner, local=not args.share).launch(server_name="127.0.0.1", server_port=args.port, share=args.share, allowed_paths=[str(OUTPUT_DIR), str(SAVED_DIR)],

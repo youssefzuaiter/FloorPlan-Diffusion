@@ -161,7 +161,7 @@ class ChosenRoomsSampler:
 
 # ----------------------------------------------------------------------------------------- sampling
 def load_model(ckpt: Path, device: str) -> CornerDenoiser:
-    st = torch.load(ckpt, map_location=device, weights_only=False)
+    st = torch.load(ckpt, map_location=device, weights_only=True)  # only numbers: a file from the internet can't run anything
     model = CornerDenoiser(ModelConfig(**st["config"])).to(device).eval()
     model.load_state_dict(st["ema"])
     return model

@@ -7,3 +7,5 @@ outputs/
 __pycache__/
 *.bak*
 .gradio/
+/weights/
+.venv-app/
