@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from src.v2.short import NUMBERS, plain
+from src.v2.short import NUMBERS, notation, plain
 
 # parts of words that show that a text speaks of this, in letters without accents: English, Turkish, German, French, Spanish, Arabic
 SAID = {
@@ -37,6 +37,7 @@ _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
 _NUMBER = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*(?!\w)")
 _PART = re.compile(r"\b(?:one|two|either|both|some|half) of (?:them|which|these|those|the)\b|\binstead of\b|\bbiri(?:si)?\b|\bikisi\b|\bdavon\b|\bdont\b")
 SIZE = "I am not sure about the size"
+LANGUAGE = "I can't check my reading in this language"
 COUNTS = ("bedrooms", "bathrooms", "closets", "storage_rooms", "dining_rooms", "utility_rooms", "garages")
 CALLED = {"bedrooms": "bedrooms", "bathrooms": "bathrooms", "closets": "closets", "storage_rooms": "storage rooms", "dining_rooms": "dining rooms", "utility_rooms": "utility rooms",
           "garages": "garages", "offices": "offices", "guest_rooms": "guest rooms"}
@@ -85,10 +86,13 @@ def reasons(text: str, answer: dict, by_rule: dict, left: list[str], guessed: bo
         return list(dict.fromkeys(out))
     strange = sum(w.split("'")[0] not in COMMON for w in words if not w.isdigit())  # neither English nor Turkish, or a rare word
     if strange > 0.55 * sum(not w.isdigit() for w in _WORD.findall(low)):
-        out.append("I can't check my reading in this language")
+        out.append(LANGUAGE)
     if by_rule.get("size") is not None and (answer.get("size"), answer.get("size_unit") or "m2") != (by_rule["size"], by_rule["size_unit"]):
         out.append(SIZE)
+    certain = ("bedrooms", "offices", "guest_rooms") if notation(text) else ()  # "3+1" says it all
     for f, name in CALLED.items():
+        if f in certain:
+            continue
         said, rule = answer.get(f), by_rule.get(f)
         said = said if isinstance(said, int) and not isinstance(said, bool) else None
         if f in COUNTS and rule is not None and said != rule:

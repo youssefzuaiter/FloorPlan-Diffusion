@@ -132,6 +132,7 @@ def test_words_it_does_not_know_go_to_the_language_model_or_are_named_on_the_pag
     assert words.read("2 bedrooms, 75 m2", "some model")["bedrooms"] == 2 and asked == []
     got = words.understood(words.read("3+1 ev, ebeveyn banyolu, 120 m2", "some model"), "3+1 ev, ebeveyn banyolu, 120 m2", usual, (30, 190))
     assert len(asked) == 1 and got["wish"]["bedroom"] == 3  # the notation is certain, whatever the model makes of it
+    assert not any("bedrooms" in c for c in got["check"])
     note = by_rule("2 bedrooms with a view of the sea, 75 m2")["notes"]
     assert note[-1] == "I did not understand: “view”, “sea”."
 

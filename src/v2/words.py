@@ -86,7 +86,8 @@ def read(text: str, model: str | None) -> dict:
     answer, left = by_rule(text)
     if left and model is not None:
         got = ask(text, model) | (notation(text) or {})
-        return got | {"unused": doubt.unused(text, left, got.get("other") or ()), "check": doubt.reasons(text, got, answer, left, True)}
+        check = doubt.reasons(text, got, answer, left, True)
+        return got | {"unused": [] if doubt.LANGUAGE in check else doubt.unused(text, left, got.get("other") or ()), "check": check}
     if left:
         answer["unused"] = doubt.unused(text, left)
         answer["check"] = doubt.reasons(text, answer, answer, left, False)
