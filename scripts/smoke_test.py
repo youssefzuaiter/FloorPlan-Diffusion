@@ -1,7 +1,9 @@
 """Does the app work on this computer? Started by `python3 start.py --smoke-test`, also on GitHub's Windows, Linux and Mac computers.
 
-Gets the weights (checked against their SHA-256), draws "3+1, 110 m²" with every file, and opens the page once. Ends with an error if anything fails."""
+Gets the weights (checked against their SHA-256), draws "3+1, 110 m²" with every file, and opens the page once. Ends with an error if anything fails.
+On GitHub it uses the processor: the virtual Macs there have hardly any graphics memory."""
 
+import os
 import sys
 import tempfile
 import time
@@ -19,7 +21,7 @@ from src.v2 import page, words  # noqa: E402
 def main() -> int:
     start = time.monotonic()
     use = app_v2.own_or_fetched()
-    planner = app_v2.Planner(use["ckpt"], None, use["outline_ckpt"], use["keep_ckpt"], use["floors"])
+    planner = app_v2.Planner(use["ckpt"], "cpu" if os.environ.get("CI") else None, use["outline_ckpt"], use["keep_ckpt"], use["floors"])
     print(f"weights ready on {planner.device} after {time.monotonic() - start:.0f} s")
     text = "3+1, 110 m²"
     asked = words.understood(words.read(text, None), text, planner.usual_area, planner.area_range, False)
