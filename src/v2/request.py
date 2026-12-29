@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from shapely.affinity import translate
 from shapely.geometry import Polygon
@@ -15,6 +17,8 @@ from src.v2.sample import ACCEPT_OVERLAP_SHARE, ACCEPT_REPAIR_SHARE, WALL_BRIDGE
 
 MAX_TRIES = 32
 LONGER = 64      # drawings for one request, as long as fewer plans than asked for have passed (`several`)
+_PAINTER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="painter")  # one, so that the graphics card never gets two jobs at once
+SIDE_BY_SIDE = True  # draw the next group while this one is checked (`several`); off on the public page, where graphics time is counted
 MORE = 2         # groups of plans drawn on top when fewer than asked for are without a fault (`several`)
 ROOMS_SHARE = 0.957        # of the space inside the outside walls: rooms, without the inside walls (median of the training homes)
 KEEP_AREA_TOL = 0.05       # with kept rooms nothing is scaled, so the area may be this much off
@@ -159,13 +163,26 @@ def several(model, sampler, area: float | None, rooms, want: int = 4, max_tries:
         area, given = ROOMS_SHARE * inner.area, {"outline": ring(inner).tolist()}
     if program is not None:
         area = program["area_m2"]
-    for t in range(0, max(max_tries, longer), ahead):
+    most = max(max_tries, longer)
+
+    def group(t: int) -> tuple:
+        """The rooms of the next drawings, and the drawings: at once, or as soon as the other thread has them."""
+        programs = [program or sampler.sample(area, rooms) | given for _ in range(min(ahead, (max_tries if t < max_tries else longer) - t))]
+        if not SIDE_BY_SIDE:
+            return programs, generate(model, [asked(p) for p in programs], seed=seed + 1000 * t, device=device)
+        return programs, _PAINTER.submit(generate, model, [asked(p) for p in programs], seed=seed + 1000 * t, device=device)
+
+    coming = None
+    for t in range(0, most, ahead):
         if t >= max_tries and len(found) >= want:
             break
         if on_try:
             on_try(t + 1, len(found))
-        programs = [program or sampler.sample(area, rooms) | given for _ in range(min(ahead, (max_tries if t < max_tries else longer) - t))]
-        for k, (p, drawn) in enumerate(zip(programs, generate(model, [asked(p) for p in programs], seed=seed + 1000 * t, device=device)), t + 1):
+        programs, drawings = coming or group(t)
+        if SIDE_BY_SIDE:
+            drawings = drawings.result()
+            coming = group(t + ahead) if t + ahead < most else None  # not needed when enough plans are found now: then it is thrown away
+        for k, (p, drawn) in enumerate(zip(programs, drawings), t + 1):
             close = len(near)
             if done := finish(p, drawn, area, outer, near):
                 done = {"area": area, "rooms": len(p["rooms"]), "tries": k, "fixed": outer is not None or program is not None,
@@ -178,6 +195,8 @@ def several(model, sampler, area: float | None, rooms, want: int = 4, max_tries:
             if mend(found) >= want or extra == MORE:
                 break
             extra += 1
+    if coming:
+        coming[1].cancel()
     mend(found or wide)
     if not found and not wide:
         near = sorted(near, key=lambda r: (sum(map(len, r["broken"].values())), r["plan"]["wide_hall"], r["tries"]))[:want]

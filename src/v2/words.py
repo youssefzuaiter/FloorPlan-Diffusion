@@ -87,11 +87,16 @@ def read(text: str, model: str | None) -> dict:
     if left and model is not None:
         got = ask(text, model) | (notation(text) or {})
         check = doubt.reasons(text, got, answer, left, True)
-        return got | {"unused": [] if doubt.LANGUAGE in check else doubt.unused(text, left, got.get("other") or ()), "check": check}
+        return got | {"unused": [] if doubt.LANGUAGE in check else doubt.unused(text, left, [o for o in got.get("other") or () if not _on_page(o)]), "check": check}
     if left:
         answer["unused"] = doubt.unused(text, left)
         answer["check"] = doubt.reasons(text, answer, answer, left, False)
     return answer
+
+
+def _on_page(wish) -> bool:
+    """Is this a room of the form? Then it is not named as impossible ("open kitchen")."""
+    return any(k in str(wish).lower() for k in KNOWN)
 
 
 def _has_number(text: str, value: float) -> bool:
@@ -141,7 +146,7 @@ def understood(answer: dict, text: str, usual_area, area_range: tuple[float, flo
         area = size * (SQUARE_FOOT if answer.get("size_unit") == "sqft" else 1)
         if not area_range[0] <= area <= area_range[1]:
             notes.append(f"{area:.0f} m² is outside the {area_range[0]:.0f} to {area_range[1]:.0f} m² possible here.")
-    other = [str(o).strip() for o in answer.get("other") or [] if str(o).strip() and not any(k in str(o).lower() for k in KNOWN)][:5]
+    other = [str(o).strip() for o in answer.get("other") or [] if str(o).strip() and not _on_page(o)][:5]
     if other:
         notes.append(f"Not possible here: {', '.join(other)}.")
     words = answer.get("unused") or []

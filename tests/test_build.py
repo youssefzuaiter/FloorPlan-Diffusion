@@ -144,9 +144,38 @@ def test_several_plans_are_collected_until_there_are_enough(monkeypatch):
     assert ask(3, 9) == [2, 3, 5] and ask(3, 4) == [2, 3] and ask(1, 9) == [2]
 
 
+def test_drawing_ahead_gives_the_same_plans(monkeypatch):
+    """The next group is drawn while one is checked. Every group must still get its own rooms and its own seed."""
+    import src.v2.request as R
+
+    class Lists:
+        def __init__(self):
+            self.at = 0
+
+        def sample(self, area, n):
+            self.at += 1
+            return {"rooms": [{"group": 1}, {"group": 2}], "number": self.at}
+
+    monkeypatch.setattr(R, "asked", lambda p: p)
+    monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: [(p["number"], seed) for p in programs])
+    monkeypatch.setattr(R, "finish", lambda p, drawn, *a: {"plan": {"wide_hall": False}, "is": (p["number"], drawn)} if p["number"] % 7 == 0 else None)
+    both = []
+    for side_by_side in (False, True):
+        monkeypatch.setattr(R, "SIDE_BY_SIDE", side_by_side)
+        both.append([r["is"] for r in R.several(None, Lists(), 36.0, 3, 4, 32, seed=5, ahead=8)])
+    assert both[0] == both[1] == [(7, (7, 5)), (14, (14, 8005)), (21, (21, 16005)), (28, (28, 24005))]
+
+    def broken(*a, **k):
+        raise RuntimeError("no memory")
+    monkeypatch.setattr(R, "generate", broken)
+    with pytest.raises(RuntimeError, match="no memory"):  # a fault in the other thread is not lost
+        R.several(None, Lists(), 36.0, 3)
+
+
 def test_plans_in_which_everything_fits_are_shown_first(monkeypatch):
     import src.v2.request as R
     drawn = []
+    monkeypatch.setattr(R, "SIDE_BY_SIDE", False)  # so that only the drawings that are needed count
     monkeypatch.setattr(R, "generate", lambda model, programs, seed, device: drawn.append(len(programs)) or [None] * len(programs))
     good = {"plan": {"wide_hall": False}}
     monkeypatch.setattr(R, "finish", lambda *a: dict(good))

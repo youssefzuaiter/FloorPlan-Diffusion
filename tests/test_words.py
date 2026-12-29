@@ -166,7 +166,7 @@ def test_doubtful_answers_of_the_language_model_are_shown_first(monkeypatch, tex
 
 
 def test_every_word_without_effect_is_named(monkeypatch):
-    monkeypatch.setattr(words, "ask", lambda *_: EMPTY | {"bedrooms": 2, "size": 75, "other": ["balcony"]})
+    monkeypatch.setattr(words, "ask", lambda *_: EMPTY | {"bedrooms": 2, "size": 75, "other": ["balcony", "open plan kitchen"]})
     text = "I would like two bedrooms, an open plan kitchen, a balcony and high ceilings, 75 m2"
     got = words.understood(words.read(text, "some model"), text, usual, (30, 190))
     assert got["check"] == [] and got["ignored"]

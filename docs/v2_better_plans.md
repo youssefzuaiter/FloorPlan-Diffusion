@@ -90,3 +90,50 @@ shower count as faults for both.
 - drawing, finishing and repairing takes at most **15 s** in the middle and **30 s** for nine of ten requests, on this laptop;
 - 20 garage requests: a car can drive into at least **75 %** of the garages shown;
 - no plan that breaks a rule is shown without saying so.
+
+## Result of the second round (29 December 2026, run once)
+
+The rules for the plans were not changed after the targets were committed (`dd3f3cc`). 41 of the 60 requests were drawn on battery during the night, the rest in the afternoon.
+
+| 60 new requests (seed 650000), 64 drawings each | Code of 28 December | This code | Target | |
+|---|---|---|---|---|
+| Plans shown with nothing wrong | 86 of 162 (53.1 %) | 154 of 194 (79.4 %) | 70 % | met |
+| First plans with nothing wrong | 38 of 57 (66.7 %) | 55 of 60 (91.7 %) | 85 % | met |
+| Requests with four valid plans | 24 of 60 (40.0 %) | 36 of 60 (60.0 %) | 65 % | **missed** |
+| Requests without a valid plan | 3 | 0 | – | |
+| Seconds to draw, finish and repair, in the middle | 10.2 | 17.3 | at most 15 | **missed** |
+| The same, for nine of ten requests | 14.8 | 29.6 | at most 30 | met |
+| Plans that break a rule and don't say so | – | 0 | 0 | met |
+
+"Nothing wrong" is stricter than in the first round: garage doors, daylight in the kitchen and the way to the shower count too. By the rules of the first round it is 61.1 % and 83.5 % of the plans.
+
+| 20 new requests, every home with a garage (seed 655000) | Code of 28 December | This code | Target | |
+|---|---|---|---|---|
+| A car can drive into the garage, valid plans | 0 of 53 (no garage doors) | 49 of 65 (75.4 %) | 75 % | met by a hair |
+| The same, with the four plans marked "Not a valid plan" | – | 50 of 69 (72.5 %) | 75 % | **missed** |
+| Plans with nothing wrong | 0 of 53 | 40 of 65 (61.5 %) | – | |
+| First plans with nothing wrong | 0 of 19 | 18 of 19 (94.7 %) | – | |
+
+The target said "of the garages shown", and those four plans are shown. So it is not counted as met. One of the 20 requests got no valid plan with either version.
+
+What is left in the 194 plans: 18 with a bedroom larger than the living room, 7 of 314 bathrooms and toilets without space for a shower and 5 without space for a toilet, 5 of 69 dining rooms without space for a
+table, 4 of 16 garages without space for a car, 3 kitchens without space for a fridge, 4 homes with every shower behind a bedroom, 1 kitchen without daylight, 1 plan with doors that hit each other.
+75 of the 194 plans have a wall or door that was moved.
+
+**Waiting time, after the measurement.** The graphics card used to wait while the plans were checked. Now it draws the next group in the meantime (`SIDE_BY_SIDE` in `src/v2/request.py`). On 20 of the same
+requests all plans were identical, and the middle time to draw, finish and repair fell from 17.2 to 14.8 s (nine of ten within 24.6 s). These requests were used already, so this doesn't turn the missed target into a
+met one. Through the whole app, with pictures and files, 20 of these requests took **18.8 s** in the middle (5.4 to 42.4 s; 18 of 20 within 30 s). On 28 December, 20 other requests had taken 10.2 s. This is the price of up
+to 64 drawings and of the repairs. 12 of the 20 got four plans, 2 got three, 1 got two and 5 got one.
+
+## Longer descriptions (29 December 2026, run once)
+
+20 new sentences and their target were committed (`23293ed`) before the code that finds doubtful answers (`src/v2/doubt.py`). With the rules and `qwen2.5:3b` (`scripts/v2_words_eval.py --set long`):
+
+| | Result | Target | |
+|---|---|---|---|
+| Wrong, and drawn all the same | 0 of 20 | at most 1 | met |
+| Wishes that can't be drawn and are named on the page | 12 of 14 | at least 12 | met |
+| Read correctly, but held back for a check | 5 | at most 6 | met |
+
+Only 12 of the 20 were read completely right (no target was set for this). The other 8 filled in the form with a mistake, and the page asked to check it before drawing. The two wishes that were not named, an "open" kitchen and
+an "open plan" living room, had one cause: the page hid every wish of the language model that contains the name of a room. That is fixed, and not measured again. Rules, sentences and expected answers have the same author.

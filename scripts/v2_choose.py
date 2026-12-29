@@ -16,6 +16,7 @@ from app_v2 import look
 
 if __name__ == "__main__":
     warnings.filterwarnings("ignore")  # shapely, about shapes of no size
+    request.SIDE_BY_SIDE = False  # the drawings are there already, and only those that are needed should count
     can, rows = inspect.signature(request.several).parameters, []
     for f in sorted(Path(sys.argv[1]).glob("*.pickle")):
         d, asked = pickle.loads(f.read_bytes()), []

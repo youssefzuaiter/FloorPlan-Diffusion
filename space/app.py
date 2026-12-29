@@ -32,6 +32,7 @@ def draw(which: str, programs: list[dict], seed: int) -> list:
     return generate(WEIGHTS[which], programs, seed=seed, device=planner.device)
 
 
+request.SIDE_BY_SIDE = False  # drawings that may not be needed would cost graphics time
 request.generate = lambda model, programs, seed=0, device="cpu": draw(next(k for k, m in WEIGHTS.items() if m is model), programs, seed)
 NOTE = """These plans are first ideas drawn by a computer. No architect has checked them, and they are not for building. An outline you upload is only used to draw your plans.
 Trained on <a href="https://zenodo.org/record/2613548" target="_blank" rel="noopener">CubiCasa5K</a> (CC BY-NC-SA 4.0), so not for commercial use.

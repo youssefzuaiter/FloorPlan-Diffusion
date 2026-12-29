@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import shapely
 from shapely import set_precision
 from shapely.affinity import scale as sh_scale, translate
 from shapely.geometry import LineString, Polygon, box
@@ -207,9 +208,11 @@ def fit_area(cells: list[Polygon | None], area: float) -> list[Polygon | None]:
 def _spans(line: LineString, a: np.ndarray, d: np.ndarray) -> list[tuple[float, float]]:
     """Where the straight pieces of `line` lie, in metres along the wall that starts at a and runs in direction d."""
     out = []
-    for g in getattr(line, "geoms", [line]):
-        if g.geom_type == "LineString" and g.length > 0:
-            t = (np.array(g.coords) - a) @ d
+    if shapely.is_empty(line):
+        return out
+    for g in shapely.get_parts(line):
+        if shapely.get_type_id(g) == 1 and shapely.length(g) > 0:  # 1: a line
+            t = (shapely.get_coordinates(g) - a) @ d
             out.append((float(t.min()), float(t.max())))
     return out
 
@@ -226,9 +229,11 @@ def _free_spans(segs, free_on) -> list[dict]:
         for sign in (1, -1):
             use = [(0.0, float(np.linalg.norm(q - p)))]
             for offset, region, inside in free_on:
-                line = LineString([p + n * sign * offset, q + n * sign * offset])
-                ok = _spans(line.intersection(region) if inside else line.difference(region), p, d)
+                line = shapely.linestrings(np.array((p + n * sign * offset, q + n * sign * offset)))
+                ok = _spans(shapely.intersection(line, region) if inside else shapely.difference(line, region), p, d)
                 use = [(max(x[0], y[0]), min(x[1], y[1])) for x in use for y in ok if min(x[1], y[1]) > max(x[0], y[0])]
+                if not use:
+                    break
             out += [{"span": hi - lo, "start": p + d * lo, "d": d, "n": n * sign} for lo, hi in use]
     return out
 

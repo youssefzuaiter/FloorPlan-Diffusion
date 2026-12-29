@@ -18,28 +18,30 @@ With Python 3.12 or newer, on a Mac, Linux or Windows computer (tried on a Mac o
 git clone https://github.com/youssefzuaiter/FloorPlan-Diffusion && cd FloorPlan-Diffusion && python3 start.py
 ```
 
-The first start installs the packages into a folder inside the project (1.2 GB) and downloads the trained weights (120 MB). Then open http://127.0.0.1:7861, type "3+1, 110 m²" or "2 bedrooms, 75 m²", and press Enter. No graphics card is needed: on a Mac laptop, one request took 6.4 seconds with only the processor and 5.5 with its graphics.
+The first start installs the packages into a folder inside the project (1.2 GB) and downloads the trained weights (120 MB). Then open http://127.0.0.1:7861, type "3+1, 110 m²" or "2 bedrooms, 75 m²", and press Enter. No graphics card is needed: on a Mac laptop, an easy request took 6.4 seconds with only the processor and 5.5 with its graphics. Most requests take longer, about 20 seconds in the middle.
 
 ### Furniture that has to fit
 
 Every plan is furnished with pieces in real sizes: beds, wardrobes, sofas, tables, kitchen units, toilets, showers and more. Rules place them, not the model: doors must still open, tall pieces stay away from windows, and there must be room to walk to everything. The list beside the plan says what fits in each room, and in red what does not ("No space for a shower"). One switch shows the plan with or without furniture, and the picture, the 3D model, the CAD drawing and the Blender file follow it.
 
-The model learned room sizes from drawings, not from what has to go into the rooms, so not every plan that passes the checks is a good one. The app now looks for that, shows the best plans first, and says what is still wrong:
+The model learned room sizes from drawings, not from what has to go into the rooms, so not every plan that passes the checks is a good one. The app looks for that. Where a room is too small for what it needs, it moves a door, or a wall by 10 to 60 cm, and checks the whole home again. It shows the best plans first and says what is still wrong:
 
-| 60 new made-up requests, the same drawings | Before | Now | Target |
-|---|---|---|---|
-| Plans shown with nothing wrong | 31 of 176 (18 %) | **103 of 175 (59 %)** | 60 %, **missed** |
-| First plans with nothing wrong | 11 of 58 (19 %) | **42 of 58 (72 %)** | 75 %, **missed** |
-| Plans in which two doors hit each other | 100 | **5** | 5 %, met |
-| Plans with a bedroom larger than the living room | 38 | **21** | 15 %, met |
+| 60 new made-up requests (29 December 2026), the same drawings | A day earlier | Now | Target | |
+|---|---|---|---|---|
+| Plans shown with nothing wrong | 86 of 162 (53 %) | **154 of 194 (79 %)** | 70 % | met |
+| First plans with nothing wrong | 38 of 57 (67 %) | **55 of 60 (92 %)** | 85 % | met |
+| Requests that get four valid plans | 24 of 60 (40 %) | **36 of 60 (60 %)** | 65 % | **missed** |
+| Seconds to draw, finish and repair, in the middle | 10.2 | **17.3** (since then 14.8, with the same plans) | 15 | **missed** |
 
-"Nothing wrong" means that every room has space for what it can't do without, no doors hit each other, and no bedroom is larger than the living room. In real homes, measured with the same doors and furniture, 45 of 60 have space for everything and no doors that hit. The targets were written down before the requests were drawn. Most of the improvement came from the code around the model, not from training: details in [docs/v2_better_plans.md](docs/v2_better_plans.md).
+"Nothing wrong" means that every room has space for what it can't do without, no doors hit each other, no bedroom is larger than the living room, the kitchen has daylight, and in a home with several bedrooms a shower can be reached without walking through one of them. It doesn't mean that an architect would like the plan. The targets were written down before the requests were drawn. The first round, a day earlier, had missed both of its main targets by less than three points (59 % of plans and 72 % of first plans, on other requests and by looser rules); before that round it was 18 % and 19 %. None of this needed training: the improvement came from the code around the model. Details: [docs/v2_better_plans.md](docs/v2_better_plans.md).
 
-What is still wrong most often: a small second bathroom without space for its toilet (32 of 258 bathrooms and toilets), one without a shower (13), and a dining room too small for a table (11 of 59). **Garages have no garage door yet**, only a normal door.
+What is still wrong most often: a bedroom larger than the living room (18 of 194 plans), and a bathroom without space for a shower (7 of 314) or a toilet (5).
+
+**Garages** now have a garage door on an outside wall, and the car stands where it can drive in. In 20 other requests with a garage, that worked in 49 of 65 valid plans (75 %). When none of up to 64 drawings passes every check, the app shows the closest ones, marked "Not a valid plan", with the rules they break. With those, it was 50 of 69 garages (72 %), so the target of 75 % does not count as met.
 
 ### Describe it, save it, print it
 
-- **Describe the home in words.** "Three bedrooms, two bathrooms, storage, about 95 m²" fills in the form and draws the plans. If something was misunderstood, you correct the form and draw again. Short descriptions in English and Turkish, such as "3+1, 110 m²", are read by simple rules, and words the rules don't know are named on the page. For longer ones, a small language model on your own computer helps if it is installed ([Ollama](https://ollama.com) with `qwen2.5:3b` or `llama3.2:3b`). Nothing is sent anywhere. On 20 short descriptions, with the target written down before the code (17), the rules alone got **20 completely right**. On 20 harder sentences in five languages, rules and language model together got **17**. Both are small tests, written by the author of the rules, so expect less from real visitors.
+- **Describe the home in words.** "Three bedrooms, two bathrooms, storage, about 95 m²" fills in the form and draws the plans. If something was misunderstood, you correct the form and draw again. Short descriptions in English and Turkish, such as "3+1, 110 m²", are read by simple rules, and words the rules don't know are named on the page. For longer ones, a small language model on your own computer helps if it is installed ([Ollama](https://ollama.com) with `qwen2.5:3b` or `llama3.2:3b`). Nothing is sent anywhere. Small language models guess, so the page compares the answer with your words: it names what had no effect ("I did not understand: “facing south”"), and when a number is doubtful it fills in the form and asks you to check it before anything is drawn. On 20 short descriptions, with the target written down before the code (17), the rules alone got **20 completely right**. On 20 harder sentences in five languages, rules and language model together got **17**. On 20 new longer ones it was only **12**, but all 8 mistakes were held back for a check and none was drawn (target: at most 1); 5 correct ones were held back too, and 12 of 14 wishes that can't be drawn were named. All three are small tests, written by the author of the rules, so expect less from real visitors.
 - **Save a plan** and find it again under "Saved plans", with all its files. The app only keeps the files of the last 20 requests otherwise.
 - **A sheet to print**, true to scale: 1:100 on A4 when the home fits, otherwise A3, otherwise 1:200. With outside measurements, the size of every room, and a 50 mm line to check that the printer did not shrink it.
 
@@ -57,7 +59,7 @@ Or upload it as a CAD drawing (.dxf, one closed line with right angles). Choose 
 
 This needed training: 40,000 more steps on a free Colab GPU (71 minutes), with the outline as an extra input. The targets were written down before measuring. The outlines come from validation homes with up to 18 rooms:
 
-| | First drawing | Within 8 | Within 32 (the app's limit) | Target |
+| | First drawing | Within 8 | Within 32 | Target |
 |---|---|---|---|---|
 | **Outline and number of rooms** (388 homes) | 33.5 % | 84.0 % | **97.4 %** [95.3–98.6] | 80 % |
 | **Outline and chosen rooms** (309 homes) | 33.3 % | 78.0 % | **92.9 %** [89.5–95.3] | 80 % |
@@ -76,7 +78,7 @@ In a building you drew or uploaded, click the rooms you like and press "Redraw t
 
 This needed another training on a free Colab GPU (71 minutes). The model sees the kept rooms finished and only learns to draw the others. The check homes are validation homes and made-up wishes the model had not redrawn before, with 1 to half of the rooms kept, picked at random. Targets were written down before the training:
 
-| | First drawing | Within 8 | Within 32 (the app's limit) | Target | |
+| | First drawing | Within 8 | Within 32 | Target | |
 |---|---|---|---|---|---|
 | **In a building that was given** (93 homes) | 41.9 % | 77.4 % | **91.4 %** [83.9–95.6] | 80 % | met |
 | **In a plan by area**, its building stays (188 homes) | 14.4 % | 54.8 % | **76.1 %** [69.5–81.6] | 80 % | **missed** |
@@ -90,14 +92,14 @@ This needed another training on a free Colab GPU (71 minutes). The model sees th
 ### Choose the rooms, compare plans, open them in AutoCAD and Blender
 
 - **Choose the rooms:** 0–5 bedrooms, 1–3 bathrooms, closets, storage, a dining room, a utility room, a garage. A living room, a kitchen and a hall are always included. Asking for just a number of rooms still works.
-- **Up to four different plans** per request, side by side, furnished, usually in about 10 seconds on a laptop (20 timed requests: 6.5 to 17 seconds).
+- **Up to four different plans** per request, side by side, furnished, usually in about 20 seconds on a laptop (20 timed requests: 5 to 42 seconds, 19 in the middle). A day earlier it was 10: the app now draws up to 64 plans and repairs them.
 - **CAD drawing (.dxf)** in real millimetres, with separate layers for walls, doors, windows, furniture, rooms, names and dimensions, and doors, windows and furniture as blocks. AutoCAD 2026 opens it without errors.
 - **Blender file (.blend)** in real size, with named walls, floors, doors, windows and furniture.
 - When AutoCAD (or another CAD program) and Blender are installed, buttons in the app open the plan there directly.
 
 The model needed no new training for this. Targets were written down before measuring, on new seeds:
 
-| | First drawing | Within 8 | Within 32 (the app's limit) | Target |
+| | First drawing | Within 8 | Within 32 | Target |
 |---|---|---|---|---|
 | **Number of rooms**, up to 18 rooms (425 validation homes) | 39.5 % | 87.3 % | **98.1 %** [96.3–99.0] | 95 % |
 | **Chosen rooms** (200 made-up wishes) | 13.0 % | 61.5 % | **97.0 %** [93.6–98.6] | 90 % |
@@ -117,7 +119,7 @@ The plans in the final test below passed every check, but looking at them showed
 
 ![The same three requests before and after](docs/v2_hall_before_after.png)
 
-| Validation requests | First drawing | Within 8 | Within 32 (the app's limit) |
+| Validation requests | First drawing | Within 8 | Within 32 |
 |---|---|---|---|
 | **Up to 18 rooms (425)**, before the largest sizes above | 33.2 % [28.9–37.8] | 88.9 % [85.6–91.6] | **99.1 %** [97.6–99.6] |
 
@@ -177,12 +179,14 @@ A plan must pass all of these:
 - no living room, kitchen, dining room, hall or bedroom is reached only through a private room such as a bathroom or another bedroom
 - with 5 or more rooms, the front door leads into a hall, and the living room, every bedroom and a bathroom open from a hall; in smaller homes, bedrooms and a bathroom open from the living room or a hall
 - no bathroom is reached only through another bathroom, and all halls together take at most 16 % of the home (up to 25 % only when there is no other plan)
+- a garage has space for a car (at least 11.5 m² and 2.4 m wide)
 - no room is unusually small, no bathroom, closet, utility or storage room is unusually large, no room is pinched into two parts, and the building is in one piece
 - every living room and bedroom has a window
 - a clear path 70 cm wide leads to every main room, bedroom and bathroom
 
 ### Limits
 
+- **It learned from Finnish homes.** All training plans come from CubiCasa5K, which is mostly Finnish, with saunas and small bathrooms. Homes elsewhere look different, and the Turkish "3+1" only sets the number of rooms, not a Turkish way of building.
 - **Large homes are hard:** in the final test, 19 of 24 requests with 15–18 rooms succeeded, and 2 of 6 with 19 or more. With the hall version it is 21 of 23 validation requests with 15–18 rooms, but they need the most redraws.
 - **"Good" means the plan passes the checks above.** No architect has judged the plans, and building regulations are not checked.
 - **Similarity to training homes** (5 or more rooms): the typical plan is 50 % similar to its closest training home, and the closest is 81 % (87 % in the final test).
@@ -306,7 +310,7 @@ Requires Python 3.12. Versions are pinned in `requirements.txt`.
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python -m src.data.download_cubicasa      # downloads CubiCasa5K from Zenodo, checks MD5
-python -m pytest tests/                   # 278 tests
+python -m pytest tests/                   # 302 tests
 ```
 
 Training (Colab T4 recommended; `--resume` continues from the newest checkpoint):
@@ -350,7 +354,7 @@ src/utils/              room/door reader (topology), validator, 3D mesh generato
 src/v2/                 version 2: data, model, training, sampling, builder, checks, furniture, drawing, 3D model, CAD and Blender files, page design
 notebooks/              version 2 Colab notebooks
 scripts/                evaluation, sampler diagnosis/sweep, best-of-N, leakage audit, real baselines
-tests/                  278 pytest tests
+tests/                  302 pytest tests
 docs/                   Colab runbooks, diagnosis notes, leakage audit, report builder
 ```
 
