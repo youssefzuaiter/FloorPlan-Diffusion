@@ -31,7 +31,7 @@ It doesn't say that the plan is a good one. By the first two rules, with our doo
 
 ## Target, written before the new requests were drawn
 
-The rules are now fixed and measured once, on 60 new requests (seed 620000). Older code (`c72e785`) and this code finish the same drawings
+The rules are now fixed and measured once, on 60 new requests (seed 620000). Older code (`124539f`) and this code finish the same drawings
 (`scripts/v2_flaws.py`, `scripts/v2_flaws_report.py`).
 
 - at least **60 %** of the plans shown have nothing wrong, and at least **75 %** of the first plans;
@@ -81,7 +81,7 @@ Suggested, but not needed: doors could already open outwards, a car already need
 
 ## Target, written down before measuring
 
-Two new sets, drawn once: 60 requests (seed 650000), and 20 in which every home has a garage (seed 655000), 64 drawings each. The code of 28 December (`aefb8b9`) and this code choose from the same
+Two new sets, drawn once: 60 requests (seed 650000), and 20 in which every home has a garage (seed 655000), 64 drawings each. The code of 28 December (`4362be6`) and this code choose from the same
 drawings, the older one from the first 32 as it always did (`scripts/v2_choose.py`), and both are judged by this version (`scripts/v2_choose_report.py`), so garage doors, daylight in the kitchen and the way to the
 shower count as faults for both.
 
@@ -93,7 +93,7 @@ shower count as faults for both.
 
 ## Result of the second round (29 December 2026, run once)
 
-The rules for the plans were not changed after the targets were committed (`dd3f3cc`). 41 of the 60 requests were drawn on battery during the night, the rest in the afternoon.
+The rules for the plans were not changed after the targets were committed (`35c9b1b`). 41 of the 60 requests were drawn on battery during the night, the rest in the afternoon.
 
 | 60 new requests (seed 650000), 64 drawings each | Code of 28 December | This code | Target | |
 |---|---|---|---|---|
@@ -127,7 +127,7 @@ to 64 drawings and of the repairs. 12 of the 20 got four plans, 2 got three, 1 g
 
 ## Longer descriptions (29 December 2026, run once)
 
-20 new sentences and their target were committed (`23293ed`) before the code that finds doubtful answers (`src/v2/doubt.py`). With the rules and `qwen2.5:3b` (`scripts/v2_words_eval.py --set long`):
+20 new sentences and their target were committed (`3fd3fea`) before the code that finds doubtful answers (`src/v2/doubt.py`). With the rules and `qwen2.5:3b` (`scripts/v2_words_eval.py --set long`):
 
 | | Result | Target | |
 |---|---|---|---|

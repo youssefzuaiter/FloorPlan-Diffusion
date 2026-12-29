@@ -134,7 +134,7 @@ The plans in the final test below passed every check, but looking at them showed
 
 ### Final test on homes it had never seen (version before the hall change)
 
-The numbers in this section belong to commit `f63adeb`.
+The numbers in this section belong to commit `8ebc02b`.
 
 Final test on **410 test homes**, run once, with the rules and the 95 % target written down before the test homes were opened. (The test split has 504 floors; the other 94 did not meet version 2's data rules, most often because the rooms in the original drawing leave large gaps or overlap.)
 

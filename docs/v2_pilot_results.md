@@ -1,6 +1,6 @@
 # v2 gate G3 and pilot (G4): results (23 Dec 2026)
 
-Code: commit `8f10b10` (Colab T4). Results copied to `outputs/v2/pilot_8f10b10/` (not in git). Validation split only.
+Code: commit `e179ff9` (Colab T4). Results copied to `outputs/v2/pilot_8f10b10/` (not in git). Validation split only.
 
 ## G3 (memorize 100 training floors, 3,000 steps): PASSED, narrowly
 Reproduction IoU **0.906** (needs >= 0.9), invalid polygons **0.23 %** (needs < 5), accepted 98 %.

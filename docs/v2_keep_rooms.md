@@ -88,7 +88,7 @@ was known when the new ones took their place.
 
 ## Result of the second run (26 December 2026)
 
-Free Colab T4, 71 minutes of training, code `96b299a`. Measured once per check, in the notebook, and counted again from the saved files.
+Free Colab T4, 71 minutes of training, code `bd9e389`. Measured once per check, in the notebook, and counted again from the saved files.
 
 | | Target | Result | |
 |---|---|---|---|

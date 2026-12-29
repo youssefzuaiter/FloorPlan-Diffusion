@@ -1,6 +1,6 @@
 # v2, 80,000-step run: results (23 Dec 2026)
 
-Code `e9de381`, Colab T4, 1 h 46 min of training. Rule and limit were registered before the run (`docs/v2_pilot_results.md`).
+Code `4794f67`, Colab T4, 1 h 46 min of training. Rule and limit were registered before the run (`docs/v2_pilot_results.md`).
 Validation split only; the test split has not been used for v2. Checks: `scripts/v2_long80k_checks/` (run with `PYTHONPATH=.`).
 
 ## Decision: PASSED. 68.5 % accepted on the first try [95 % CI 64.0, 72.7], limit 60 %
@@ -221,7 +221,7 @@ rooms called only "Room". Measured on homes with 5 or more rooms:
 | A bathroom only reached through a closet, storage, utility room or another bathroom | 8.0 % | 9.0 % |
 | Has a room called only "Room" | 69.7 % | 86.9 % |
 
-**The final test result above stays as it is: it describes commit `f63adeb`.** The test split is used up, so this change is measured on validation only.
+**The final test result above stays as it is: it describes commit `8ebc02b`.** The test split is used up, so this change is measured on validation only.
 
 **What changes (same weights, no training):**
 - Room lists come only from the 959 training homes built around a hall (`src/v2/hub_homes.json`); untyped rooms get a name by size and doors.
@@ -375,7 +375,7 @@ good homes with a storage room drawn a little apart (median gap 0.5 m). For comp
 2. Chosen rooms, 200 new made-up wishes, seed 360000: **at least 90 %** within 32 tries.
 3. In the plans of both checks: no bathroom that opens only from another bathroom, a median hall share of **at most 14 %**, and **at most 10 %** of the plans from the reserve.
 
-**Results of the second check (24 December 2026, commit `e9e2120`): all targets met.** Validation homes and made-up wishes only; the test homes were not used.
+**Results of the second check (24 December 2026, commit `e18a3a2`): all targets met.** Validation homes and made-up wishes only; the test homes were not used.
 
 | | First try | Within 8 | Within 16 | Within 32 | Target |
 |---|---|---|---|---|---|
@@ -417,7 +417,7 @@ every finished building had exactly the given outline.
 3. The old way of asking (area and rooms, no outline) must not get worse: at least 95 % within 32 tries on the 425 validation requests, new seeds.
    If it does, the app keeps the old weights for requests without an outline.
 
-**Result of the training run (26 December 2026, Colab T4, commit `d3236f2`, 71 minutes of training, the rules from before the hall and bathroom change):**
+**Result of the training run (26 December 2026, Colab T4, commit `84434f3`, 71 minutes of training, the rules from before the hall and bathroom change):**
 
 | | Result | Target | |
 |---|---|---|---|
@@ -441,7 +441,7 @@ reserve counts, as in the app.
    first are no closer to training homes than real validation homes are (median at most 0.539, at most 3.9 % at 0.9 or more). If one of these is missed, the app keeps the
    old weights for requests without an outline.
 
-**Results (26 December 2026, commit `72e7e2e`): all targets met.** Validation homes and made-up wishes only; the test homes were not used.
+**Results (26 December 2026, commit `7e76849`): all targets met.** Validation homes and made-up wishes only; the test homes were not used.
 
 | | First try | Within 8 | Within 16 | Within 32 | Target |
 |---|---|---|---|---|---|
