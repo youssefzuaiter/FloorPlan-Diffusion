@@ -28,3 +28,4 @@ jobs:
       - run: python start.py --smoke-test
         env:
           PYTHONIOENCODING: utf-8
+          PYTHONUNBUFFERED: "1"
