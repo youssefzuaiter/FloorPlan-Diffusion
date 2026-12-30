@@ -12,7 +12,7 @@ Version 1 drew pixels, and its room count was almost never right. Version 2 is a
 
 ### Try it
 
-With Python 3.12 or newer, on a Mac, Linux or Windows computer (tried on a Mac only):
+With Python 3.12 or newer, on a Mac, Linux or Windows computer (the first start is tested on all three):
 
 ```bash
 git clone https://github.com/youssefzuaiter/FloorPlan-Diffusion && cd FloorPlan-Diffusion && python3 start.py
