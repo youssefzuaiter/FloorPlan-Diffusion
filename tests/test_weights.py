@@ -73,3 +73,13 @@ def test_the_published_room_lists_give_the_same_plans_and_no_drawings():
     got = json.loads(json.dumps(lists_only(home)))
     assert got["area_m2"] == home["area_m2"] and got["rooms"][0]["area_m2"] == 22.0912345  # rounding them gives other plans for the same seed
     assert got["rooms"][0]["corners"] == [[0, 0]] * 4 and "outline" not in got
+
+
+def test_the_connection_is_checked_with_certificates_that_are_always_there(monkeypatch, tmp_path):
+    """Python from python.org finds no certificates on a new Mac: the first start failed there."""
+    import ssl
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "none.pem"))
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    assert not ssl.create_default_context().get_ca_certs()
+    context = weights._trusted()
+    assert len(context.get_ca_certs()) > 50 and context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname

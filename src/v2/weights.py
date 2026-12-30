@@ -8,9 +8,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import ssl
 import sys
 import urllib.request
 from pathlib import Path
+
+import certifi
 
 FILES = Path(__file__).with_name("weights.json")
 SERVER = "https://github.com/youssefzuaiter/FloorPlan-Diffusion/releases/download/weights-v2"
@@ -19,6 +22,13 @@ LICENCE = "They were trained on CubiCasa5K and carry its licence, CC BY-NC-SA 4.
 
 class FetchError(Exception):
     pass
+
+
+def _trusted() -> ssl.SSLContext:
+    """The certificates of this computer, and those of the package certifi: Python from python.org finds none on a new Mac."""
+    context = ssl.create_default_context()
+    context.load_verify_locations(certifi.where())
+    return context
 
 
 def _sha256(path: Path) -> str:
@@ -36,7 +46,7 @@ def fetch(folder: Path, names=None) -> dict[str, Path]:
     for name in missing:
         part = folder / f"{name}.part"
         try:
-            with urllib.request.urlopen(f"{os.environ.get('FLOORPLAN_FILES', SERVER)}/{name}", timeout=30) as there, part.open("wb") as here:
+            with urllib.request.urlopen(f"{os.environ.get('FLOORPLAN_FILES', SERVER)}/{name}", timeout=30, context=_trusted()) as there, part.open("wb") as here:
                 got = 0
                 while block := there.read(1 << 20):
                     here.write(block)

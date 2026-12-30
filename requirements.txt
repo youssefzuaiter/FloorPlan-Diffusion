@@ -20,3 +20,4 @@ shapely==2.1.2
 pytest==9.2.0
 # CAD files (2026-12-24)
 ezdxf==1.4.5
+certifi==2026.7.22
